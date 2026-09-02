@@ -1,0 +1,134 @@
+import 'cliente_final.dart';
+
+enum EstadoGuia { generada, enTransito, entregada, cancelada, excepcion }
+
+EstadoGuia estadoGuiaFromJson(String valor) => switch (valor) {
+      'Generada' => EstadoGuia.generada,
+      'EnTransito' => EstadoGuia.enTransito,
+      'Entregada' => EstadoGuia.entregada,
+      'Cancelada' => EstadoGuia.cancelada,
+      'Excepcion' => EstadoGuia.excepcion,
+      _ => throw ArgumentError('EstadoGuia desconocido: $valor'),
+    };
+
+extension EstadoGuiaJson on EstadoGuia {
+  String toJson() => switch (this) {
+        EstadoGuia.generada => 'Generada',
+        EstadoGuia.enTransito => 'EnTransito',
+        EstadoGuia.entregada => 'Entregada',
+        EstadoGuia.cancelada => 'Cancelada',
+        EstadoGuia.excepcion => 'Excepcion',
+      };
+
+  String get etiqueta => switch (this) {
+        EstadoGuia.generada => 'Generada',
+        EstadoGuia.enTransito => 'En tránsito',
+        EstadoGuia.entregada => 'Entregada',
+        EstadoGuia.cancelada => 'Cancelada',
+        EstadoGuia.excepcion => 'Excepción',
+      };
+}
+
+class RastreoEventoDto {
+  const RastreoEventoDto({
+    required this.id,
+    required this.fecha,
+    required this.descripcion,
+    required this.ubicacion,
+    required this.fuente,
+  });
+
+  final String id;
+  final DateTime fecha;
+  final String descripcion;
+  final String? ubicacion;
+  final String fuente;
+
+  factory RastreoEventoDto.fromJson(Map<String, dynamic> json) => RastreoEventoDto(
+        id: json['id'] as String,
+        fecha: DateTime.parse(json['fecha'] as String),
+        descripcion: json['descripcion'] as String,
+        ubicacion: json['ubicacion'] as String?,
+        fuente: json['fuente'] as String,
+      );
+}
+
+class GuiaDto {
+  const GuiaDto({
+    required this.id,
+    required this.cotizacionId,
+    required this.clienteFinalId,
+    required this.vendedorId,
+    required this.proveedorId,
+    required this.cuentaId,
+    required this.numeroGuia,
+    required this.origen,
+    required this.destino,
+    required this.pesoKg,
+    required this.costo,
+    required this.precioVenta,
+    required this.margen,
+    required this.tipoPago,
+    required this.estado,
+    required this.pdfReferencia,
+    required this.fechaGeneracion,
+    required this.fechaEntregaEstimada,
+    required this.fechaEntregaReal,
+    required this.eventosRastreo,
+    this.facturada = false,
+  });
+
+  final String id;
+  final String? cotizacionId;
+  final String clienteFinalId;
+  final String vendedorId;
+  final String proveedorId;
+  final String cuentaId;
+  final String? numeroGuia;
+  final String origen;
+  final String destino;
+  final double pesoKg;
+  final double costo;
+  final double precioVenta;
+  final double margen;
+  final TipoPagoCliente tipoPago;
+  final EstadoGuia estado;
+  final String? pdfReferencia;
+  final DateTime fechaGeneracion;
+  final DateTime? fechaEntregaEstimada;
+  final DateTime? fechaEntregaReal;
+  final List<RastreoEventoDto> eventosRastreo;
+
+  /// Si ya forma parte de una factura de consumo no cancelada — ver
+  /// GuiaDto.Facturada en el backend (solo "por-vendedor" lo calcula de verdad).
+  final bool facturada;
+
+  factory GuiaDto.fromJson(Map<String, dynamic> json) => GuiaDto(
+        id: json['id'] as String,
+        cotizacionId: json['cotizacionId'] as String?,
+        clienteFinalId: json['clienteFinalId'] as String,
+        vendedorId: json['vendedorId'] as String,
+        proveedorId: json['proveedorId'] as String,
+        cuentaId: json['cuentaId'] as String,
+        numeroGuia: json['numeroGuia'] as String?,
+        origen: json['origen'] as String,
+        destino: json['destino'] as String,
+        pesoKg: (json['pesoKg'] as num).toDouble(),
+        costo: (json['costo'] as num).toDouble(),
+        precioVenta: (json['precioVenta'] as num).toDouble(),
+        margen: (json['margen'] as num).toDouble(),
+        tipoPago: tipoPagoClienteFromJson(json['tipoPago'] as String),
+        estado: estadoGuiaFromJson(json['estado'] as String),
+        pdfReferencia: json['pdfReferencia'] as String?,
+        fechaGeneracion: DateTime.parse(json['fechaGeneracion'] as String),
+        fechaEntregaEstimada: json['fechaEntregaEstimada'] == null
+            ? null
+            : DateTime.parse(json['fechaEntregaEstimada'] as String),
+        fechaEntregaReal:
+            json['fechaEntregaReal'] == null ? null : DateTime.parse(json['fechaEntregaReal'] as String),
+        eventosRastreo: (json['eventosRastreo'] as List<dynamic>? ?? [])
+            .map((e) => RastreoEventoDto.fromJson(e as Map<String, dynamic>))
+            .toList(),
+        facturada: json['facturada'] as bool? ?? false,
+      );
+}

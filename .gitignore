@@ -1,0 +1,29 @@
+﻿.dart_tool/
+.packages
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+*.iml
+.idea/
+.vscode/
+android/local.properties
+ios/Flutter/flutter_export_environment.sh
+
+# Firmas de release (cuando existan)
+android/key.properties
+*.jks
+*.keystore
+*.p12
+
+# Variables de entorno
+.env
+
+# Copia residual del backend .NET que quedo adentro de esta carpeta por una entrega anterior
+# (el codigo real con su propio historial vive en Guiasenvio_API) - se excluye aqui para no
+# duplicar codigo ni secretos (esa copia tambien trae su propio appsettings.Production.json)
+src/
+tests/
+scripts/
+GuiasEnvio.sln
+bin/
+obj/

@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<!--
+  Formulario de captura de tarjeta que corre DENTRO del WebView de la app
+  (ver tarjeta_openpay_webview.dart) — el número de tarjeta, CVV2 y fecha de
+  expiración viajan directo del navegador embebido a los servidores de
+  Openpay (openpay.v1.min.js hace la llamada, nunca pasa por nuestro
+  backend) y lo único que regresa a la app es el token_id + device_session_id.
+  Esto es justo el propósito de Openpay.js: nuestro servidor nunca toca un
+  número de tarjeta real, así que esta pantalla nunca queda dentro del
+  alcance de PCI-DSS de la aplicación.
+
+  MERCHANT_ID/LLAVE_PUBLICA/SANDBOX se reemplazan por texto plano (String.replaceAll)
+  antes de cargar este HTML — ver TarjetaOpenpayWebView._cargarHtml(). La
+  llave pública de Openpay está diseñada para exponerse del lado del cliente
+  (a diferencia de la llave privada, que solo vive en el backend — ver
+  OpenpaySettings/appsettings) así que esto no es una fuga de credenciales.
+
+  El puente hacia Flutter usa `flutter_inappwebview` (no `webview_flutter`:
+  ese paquete no cubre Windows/Web, y esta pantalla debe funcionar ahí
+  también — ver README) — de este lado, `window.flutter_inappwebview.callHandler('OpenpayCanal', ...)`
+  en vez de `window.OpenpayCanal.postMessage(...)`.
+-->
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Guardar tarjeta</title>
+<script type="text/javascript" src="https://resources.openpay.mx/lib/openpay-js/1.2.38/openpay.v1.min.js"></script>
+<script type="text/javascript" src="https://resources.openpay.mx/lib/openpay-data-js/1.2.38/openpay-data.v1.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 16px;
+    font-family: -apple-system, Roboto, Helvetica, Arial, sans-serif;
+    background: #F5F6FA;
+    color: #1A1A2E;
+  }
+  h1 { font-size: 17px; margin: 0 0 4px; }
+  p.ayuda { font-size: 13px; color: #55586B; margin: 0 0 16px; }
+  label { display: block; font-size: 13px; margin: 12px 0 4px; color: #33354A; }
+  input {
+    width: 100%;
+    padding: 10px 12px;
+    font-size: 15px;
+    border: 1px solid #C7C9D9;
+    border-radius: 8px;
+    background: #FFFFFF;
+  }
+  input:focus { outline: none; border-color: #2B3865; }
+  .fila { display: flex; gap: 12px; }
+  .fila > div { flex: 1; }
+  #btnGuardar {
+    width: 100%;
+    margin-top: 20px;
+    padding: 13px;
+    font-size: 15px;
+    font-weight: 600;
+    color: #FFFFFF;
+    background: #2B3865;
+    border: none;
+    border-radius: 8px;
+  }
+  #btnGuardar:disabled { background: #9AA0C2; }
+  #mensajeError {
+    display: none;
+    margin-top: 14px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: #FDECEC;
+    color: #B3261E;
+    font-size: 13px;
+  }
+</style>
+</head>
+<body>
+  <h1>Datos de la tarjeta</h1>
+  <p class="ayuda">Estos datos se envían directo a Openpay — nunca pasan por nuestros servidores.</p>
+
+  <form id="formularioTarjeta" onsubmit="return false;">
+    <label for="holder_name">Nombre del titular</label>
+    <input type="text" id="holder_name" autocomplete="cc-name" />
+
+    <label for="card_number">Número de tarjeta</label>
+    <input type="tel" id="card_number" inputmode="numeric" autocomplete="cc-number" maxlength="19" />
+
+    <div class="fila">
+      <div>
+        <label for="expiration_month">Mes (MM)</label>
+        <input type="tel" id="expiration_month" inputmode="numeric" autocomplete="cc-exp-month" maxlength="2" />
+      </div>
+      <div>
+        <label for="expiration_year">Año (AA)</label>
+        <input type="tel" id="expiration_year" inputmode="numeric" autocomplete="cc-exp-year" maxlength="2" />
+      </div>
+      <div>
+        <label for="cvv2">CVV</label>
+        <input type="tel" id="cvv2" inputmode="numeric" autocomplete="cc-csc" maxlength="4" />
+      </div>
+    </div>
+
+    <button id="btnGuardar" type="button" onclick="tokenizar()">Guardar tarjeta</button>
+    <div id="mensajeError"></div>
+  </form>
+
+  <script type="text/javascript">
+    OpenPay.setId('__OPENPAY_MERCHANT_ID__');
+    OpenPay.setApiKey('__OPENPAY_LLAVE_PUBLICA__');
+    OpenPay.setSandboxMode(__OPENPAY_SANDBOX__);
+
+    function mostrarError(mensaje) {
+      var el = document.getElementById('mensajeError');
+      el.textContent = mensaje;
+      el.style.display = 'block';
+    }
+
+    function ocultarError() {
+      document.getElementById('mensajeError').style.display = 'none';
+    }
+
+    function notificarFlutter(payload) {
+      if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
+        // Se manda ya serializado a texto (en vez de dejar que
+        // flutter_inappwebview serialice el objeto solo) para que el lado
+        // Dart decodifique siempre de la misma forma sin importar la
+        // plataforma — ver _alRecibirMensaje en tarjeta_openpay_webview.dart.
+        window.flutter_inappwebview.callHandler('OpenpayCanal', JSON.stringify(payload));
+      }
+    }
+
+    function tokenizar() {
+      ocultarError();
+      var boton = document.getElementById('btnGuardar');
+
+      var datos = {
+        holder_name: document.getElementById('holder_name').value.trim(),
+        card_number: document.getElementById('card_number').value.replace(/\s+/g, ''),
+        expiration_month: document.getElementById('expiration_month').value.trim(),
+        expiration_year: document.getElementById('expiration_year').value.trim(),
+        cvv2: document.getElementById('cvv2').value.trim()
+      };
+
+      if (!datos.holder_name || !datos.card_number || !datos.expiration_month || !datos.expiration_year || !datos.cvv2) {
+        mostrarError('Completa todos los campos de la tarjeta.');
+        return;
+      }
+
+      boton.disabled = true;
+      boton.textContent = 'Guardando...';
+
+      // Genera (o recupera) el device_session_id que exige el antifraude de
+      // Openpay — ver openpay-data.v1.min.js. Se llama en cada intento, no
+      // solo una vez al cargar la página, porque el usuario puede corregir
+      // datos y reintentar sin recargar el WebView.
+      var deviceSessionId;
+      try {
+        deviceSessionId = OpenPay.deviceData.setup('formularioTarjeta');
+      } catch (errDispositivo) {
+        boton.disabled = false;
+        boton.textContent = 'Guardar tarjeta';
+        mostrarError('No se pudo preparar la validación antifraude. Intenta de nuevo.');
+        return;
+      }
+
+      OpenPay.token.create(datos, function onExito(respuesta) {
+        var tarjeta = (respuesta.data && respuesta.data.card) || {};
+        notificarFlutter({
+          ok: true,
+          tokenId: respuesta.data.id,
+          deviceSessionId: deviceSessionId,
+          marca: tarjeta.brand || null,
+          ultimosDigitos: tarjeta.card_number ? tarjeta.card_number.slice(-4) : null
+        });
+      }, function onError(respuesta) {
+        boton.disabled = false;
+        boton.textContent = 'Guardar tarjeta';
+        var detalle = (respuesta.data && respuesta.data.description) || respuesta.message || 'Openpay rechazó la tarjeta.';
+        mostrarError(detalle);
+        notificarFlutter({ ok: false, mensaje: detalle });
+      });
+    }
+  </script>
+</body>
+</html>

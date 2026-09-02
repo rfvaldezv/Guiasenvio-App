@@ -1,0 +1,658 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/auth/auth_controller.dart';
+import '../../core/config/app_config.dart';
+import '../../core/network/api_exception.dart';
+import '../../core/widgets/error_banner.dart';
+import '../../models/usuario.dart';
+import '../../services/auth_service.dart';
+
+class LoginPage extends ConsumerStatefulWidget {
+  const LoginPage({super.key});
+
+  @override
+  ConsumerState<LoginPage> createState() => _LoginPageState();
+}
+
+class _LoginPageState extends ConsumerState<LoginPage> {
+  final _formKey = GlobalKey<FormState>();
+  final _emailController = TextEditingController();
+  final _passwordController = TextEditingController();
+  bool _passwordVisible = false;
+
+  @override
+  void dispose() {
+    _emailController.dispose();
+    _passwordController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _iniciarSesion() async {
+    if (!_formKey.currentState!.validate()) return;
+    await ref
+        .read(authControllerProvider.notifier)
+        .iniciarSesion(_emailController.text.trim(), _passwordController.text);
+    // La navegación tras un login exitoso la resuelve el redirect de
+    // go_router (ver app_router.dart) al reaccionar al cambio de sesión.
+  }
+
+  /// true si el último error de login fue por correo sin confirmar — hace
+  /// un match parcial y deliberadamente laxo sobre la palabra "confirma" en
+  /// el mensaje (ver AutenticarUsuarioQueryHandler, que lo escribe a
+  /// propósito con esa palabra) en vez de parsear el problem+json completo.
+  bool _esErrorDeCorreoSinConfirmar(String? mensajeError) =>
+      mensajeError != null && mensajeError.toLowerCase().contains('confirma');
+
+  /// Diálogo simple para reenviar el enlace de activación cuando el login
+  /// falla por correo sin confirmar — precarga el correo ya escrito.
+  Future<void> _reenviarConfirmacionDesdeLogin() async {
+    final emailController = TextEditingController(text: _emailController.text.trim());
+    bool enviando = false;
+    String? mensaje;
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (dialogContext, setDialogState) => AlertDialog(
+            title: const Text('Reenviar enlace de confirmación'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (mensaje != null) ...[
+                  Text(mensaje!),
+                  const SizedBox(height: 12),
+                ] else ...[
+                  TextField(
+                    controller: emailController,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: const InputDecoration(labelText: 'Correo electrónico'),
+                  ),
+                ],
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: Text(mensaje != null ? 'Cerrar' : 'Cancelar'),
+              ),
+              if (mensaje == null)
+                FilledButton(
+                  onPressed: enviando
+                      ? null
+                      : () async {
+                          if (emailController.text.trim().isEmpty) return;
+                          setDialogState(() => enviando = true);
+                          try {
+                            final respuesta =
+                                await ref.read(authServiceProvider).reenviarConfirmacion(emailController.text.trim());
+                            setDialogState(() {
+                              enviando = false;
+                              mensaje = respuesta.mensaje;
+                            });
+                          } on ApiException catch (e) {
+                            setDialogState(() {
+                              enviando = false;
+                              mensaje = e.mensaje;
+                            });
+                          }
+                        },
+                  child: enviando
+                      ? const SizedBox(
+                          height: 18,
+                          width: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        )
+                      : const Text('Reenviar'),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+
+    emailController.dispose();
+  }
+
+  /// "Olvidé mi contraseña": diálogo de dos pasos, para no obligar a un
+  /// usuario que ya perdió su contraseña a tener que contactar soporte.
+  /// Paso 1 pide el correo y manda un código de 6 dígitos; paso 2 captura
+  /// ese código junto con la contraseña nueva (dos veces, para evitar un
+  /// typo). Sigue el mismo patrón que _reenviarConfirmacionDesdeLogin /
+  /// _abrirDialogoRegistro: un solo StatefulBuilder que cambia de contenido
+  /// según el paso, en vez de navegar a pantallas separadas.
+  Future<void> _abrirDialogoRecuperarPassword() async {
+    final emailController = TextEditingController(text: _emailController.text.trim());
+    final codigoController = TextEditingController();
+    final nuevaPasswordController = TextEditingController();
+    final confirmarPasswordController = TextEditingController();
+    bool nuevaPasswordVisible = false;
+    int paso = 1; // 1: pedir correo · 2: capturar código + contraseña nueva · 3: éxito
+    bool enviando = false;
+    String? error;
+    String? mensajeInfo;
+    String? mensajeExito;
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (dialogContext, setDialogState) => AlertDialog(
+            title: Text(
+              paso == 3 ? 'Contraseña actualizada' : '¿Olvidaste tu contraseña?',
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (paso == 1) ...[
+                    Text(
+                      'Escribe tu correo y te enviamos un código para restablecer tu contraseña.',
+                      style: Theme.of(dialogContext).textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 16),
+                    if (error != null) ErrorBanner(mensaje: error!),
+                    TextField(
+                      controller: emailController,
+                      keyboardType: TextInputType.emailAddress,
+                      decoration: const InputDecoration(labelText: 'Correo electrónico'),
+                    ),
+                  ] else if (paso == 2) ...[
+                    if (mensajeInfo != null) ...[
+                      Text(mensajeInfo!, style: Theme.of(dialogContext).textTheme.bodySmall),
+                      const SizedBox(height: 16),
+                    ],
+                    if (error != null) ErrorBanner(mensaje: error!),
+                    TextField(
+                      controller: codigoController,
+                      keyboardType: TextInputType.number,
+                      maxLength: 6,
+                      decoration: const InputDecoration(labelText: 'Código de 6 dígitos', counterText: ''),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: nuevaPasswordController,
+                      obscureText: !nuevaPasswordVisible,
+                      decoration: InputDecoration(
+                        labelText: 'Contraseña nueva',
+                        suffixIcon: IconButton(
+                          icon: Icon(nuevaPasswordVisible ? Icons.visibility_off : Icons.visibility),
+                          onPressed: () => setDialogState(() => nuevaPasswordVisible = !nuevaPasswordVisible),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: confirmarPasswordController,
+                      obscureText: !nuevaPasswordVisible,
+                      decoration: const InputDecoration(labelText: 'Confirma tu contraseña nueva'),
+                    ),
+                  ] else ...[
+                    Text(mensajeExito ?? 'Tu contraseña se actualizó correctamente.'),
+                  ],
+                ],
+              ),
+            ),
+            actions: paso == 3
+                ? [
+                    FilledButton(
+                      onPressed: () => Navigator.of(dialogContext).pop(),
+                      child: const Text('Entendido'),
+                    ),
+                  ]
+                : [
+                    TextButton(
+                      onPressed: enviando ? null : () => Navigator.of(dialogContext).pop(),
+                      child: const Text('Cancelar'),
+                    ),
+                    FilledButton(
+                      onPressed: enviando
+                          ? null
+                          : () async {
+                              if (paso == 1) {
+                                if (emailController.text.trim().isEmpty) return;
+                                setDialogState(() {
+                                  enviando = true;
+                                  error = null;
+                                });
+                                try {
+                                  final respuesta = await ref
+                                      .read(authServiceProvider)
+                                      .solicitarRecuperacionPassword(emailController.text.trim());
+                                  setDialogState(() {
+                                    enviando = false;
+                                    paso = 2;
+                                    mensajeInfo = respuesta.mensaje;
+                                  });
+                                } on ApiException catch (e) {
+                                  setDialogState(() {
+                                    enviando = false;
+                                    error = e.mensaje;
+                                  });
+                                }
+                              } else {
+                                if (codigoController.text.trim().length != 6) {
+                                  setDialogState(() => error = 'El código debe tener 6 dígitos.');
+                                  return;
+                                }
+                                if (nuevaPasswordController.text.length < 8) {
+                                  setDialogState(() => error = 'La contraseña nueva debe tener al menos 8 caracteres.');
+                                  return;
+                                }
+                                if (nuevaPasswordController.text != confirmarPasswordController.text) {
+                                  setDialogState(() => error = 'Las dos contraseñas no coinciden.');
+                                  return;
+                                }
+                                setDialogState(() {
+                                  enviando = true;
+                                  error = null;
+                                });
+                                try {
+                                  final respuesta = await ref.read(authServiceProvider).restablecerPassword(
+                                        email: emailController.text.trim(),
+                                        codigo: codigoController.text.trim(),
+                                        nuevaPassword: nuevaPasswordController.text,
+                                      );
+                                  setDialogState(() {
+                                    enviando = false;
+                                    paso = 3;
+                                    mensajeExito = respuesta.mensaje;
+                                  });
+                                } on ApiException catch (e) {
+                                  setDialogState(() {
+                                    enviando = false;
+                                    error = e.mensaje;
+                                  });
+                                }
+                              }
+                            },
+                      child: enviando
+                          ? const SizedBox(
+                              height: 18,
+                              width: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                            )
+                          : Text(paso == 1 ? 'Enviar código' : 'Restablecer'),
+                    ),
+                  ],
+          ),
+        );
+      },
+    );
+
+    emailController.dispose();
+    codigoController.dispose();
+    nuevaPasswordController.dispose();
+    confirmarPasswordController.dispose();
+  }
+
+  /// Botón "Continuar como invitado": sin credenciales, entra con la lista
+  /// de precios más costosa (el tarifario predeterminado del proveedor) y
+  /// queda restringido al Cotizador.
+  Future<void> _continuarComoInvitado() async {
+    await ref.read(authControllerProvider.notifier).continuarComoInvitado();
+  }
+
+  /// Auto-registro desde el propio login: crea la cuenta con rol Agente,
+  /// dependiendo por default del vendedor mostrador reservado del sistema
+  /// (tarifario de mostrador, hasta que un Administrador la reasigne a un
+  /// vendedor real). Ya NO inicia sesión de una vez — llama directo a
+  /// AuthService (no a AuthController, que es
+  /// para operaciones de sesión) y, si sale bien, cambia el contenido del
+  /// mismo diálogo a un aviso de "revisa tu correo" con la opción de
+  /// reenviar el enlace, en vez de cerrar sesión iniciada.
+  Future<void> _abrirDialogoRegistro() async {
+    final formKey = GlobalKey<FormState>();
+    final nombreController = TextEditingController();
+    final emailController = TextEditingController();
+    final passwordController = TextEditingController();
+    final rfcController = TextEditingController();
+    final telefonoController = TextEditingController();
+    TipoPersona tipoPersona = TipoPersona.fisica;
+    bool passwordVisible = false;
+    bool registrando = false;
+    String? error;
+    String? mensajeExito;
+    bool reenviando = false;
+    String? mensajeReenvio;
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (dialogContext, setDialogState) => AlertDialog(
+            title: Text(mensajeExito == null ? 'Crear cuenta' : 'Revisa tu correo'),
+            content: mensajeExito != null
+                ? Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(mensajeExito!),
+                      const SizedBox(height: 12),
+                      Text(
+                        'Abre el enlace del correo para poder iniciar sesión con esta cuenta.',
+                        style: Theme.of(dialogContext).textTheme.bodySmall,
+                      ),
+                      if (mensajeReenvio != null) ...[
+                        const SizedBox(height: 12),
+                        Text(mensajeReenvio!, style: Theme.of(dialogContext).textTheme.bodySmall),
+                      ],
+                      const SizedBox(height: 12),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton(
+                          onPressed: reenviando
+                              ? null
+                              : () async {
+                                  setDialogState(() {
+                                    reenviando = true;
+                                    mensajeReenvio = null;
+                                  });
+                                  try {
+                                    final respuesta = await ref
+                                        .read(authServiceProvider)
+                                        .reenviarConfirmacion(emailController.text.trim());
+                                    setDialogState(() {
+                                      reenviando = false;
+                                      mensajeReenvio = respuesta.mensaje;
+                                    });
+                                  } on ApiException catch (e) {
+                                    setDialogState(() {
+                                      reenviando = false;
+                                      mensajeReenvio = e.mensaje;
+                                    });
+                                  }
+                                },
+                          child: reenviando
+                              ? const SizedBox(
+                                  height: 16,
+                                  width: 16,
+                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                )
+                              : const Text('Reenviar enlace'),
+                        ),
+                      ),
+                    ],
+                  )
+                : SingleChildScrollView(
+              child: Form(
+                key: formKey,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      'Acceso directo. Cotiza con la lista de precios de mostrador hasta que un administrador te asigne a un vendedor.',
+                      style: Theme.of(dialogContext).textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 16),
+                    if (error != null) ErrorBanner(mensaje: error!),
+                    DropdownButtonFormField<TipoPersona>(
+                      initialValue: tipoPersona,
+                      decoration: const InputDecoration(labelText: 'Tipo de persona'),
+                      items: TipoPersona.values
+                          .map((t) => DropdownMenuItem(value: t, child: Text(t.etiqueta)))
+                          .toList(),
+                      onChanged: (valor) => setDialogState(() => tipoPersona = valor ?? tipoPersona),
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: nombreController,
+                      decoration: InputDecoration(
+                        labelText: tipoPersona == TipoPersona.fisica ? 'Nombre completo' : 'Empresa (razón social)',
+                      ),
+                      validator: (v) => (v == null || v.trim().isEmpty) ? 'Requerido.' : null,
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: emailController,
+                      keyboardType: TextInputType.emailAddress,
+                      decoration: const InputDecoration(labelText: 'Correo electrónico'),
+                      validator: (v) => (v == null || v.trim().isEmpty) ? 'Requerido.' : null,
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: passwordController,
+                      obscureText: !passwordVisible,
+                      decoration: InputDecoration(
+                        labelText: 'Contraseña',
+                        suffixIcon: IconButton(
+                          icon: Icon(passwordVisible ? Icons.visibility_off : Icons.visibility),
+                          onPressed: () => setDialogState(() => passwordVisible = !passwordVisible),
+                        ),
+                      ),
+                      validator: (v) =>
+                          (v == null || v.length < 8) ? 'Mínimo 8 caracteres.' : null,
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: telefonoController,
+                      keyboardType: TextInputType.phone,
+                      decoration: const InputDecoration(labelText: 'Teléfono'),
+                      validator: (v) => (v == null || v.trim().isEmpty) ? 'Requerido.' : null,
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: rfcController,
+                      textCapitalization: TextCapitalization.characters,
+                      decoration: InputDecoration(
+                        labelText: tipoPersona == TipoPersona.moral ? 'RFC' : 'RFC (opcional)',
+                      ),
+                      validator: (v) => (tipoPersona == TipoPersona.moral && (v == null || v.trim().isEmpty))
+                          ? 'El RFC es obligatorio para persona moral.'
+                          : null,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            actions: mensajeExito != null
+                ? [
+                    FilledButton(
+                      onPressed: () => Navigator.of(dialogContext).pop(),
+                      child: const Text('Entendido'),
+                    ),
+                  ]
+                : [
+              TextButton(
+                onPressed: registrando ? null : () => Navigator.of(dialogContext).pop(),
+                child: const Text('Cancelar'),
+              ),
+              FilledButton(
+                onPressed: registrando
+                    ? null
+                    : () async {
+                        if (!formKey.currentState!.validate()) return;
+                        setDialogState(() {
+                          registrando = true;
+                          error = null;
+                        });
+                        try {
+                          final respuesta = await ref.read(authServiceProvider).registrar(
+                                nombre: nombreController.text.trim(),
+                                email: emailController.text.trim(),
+                                password: passwordController.text,
+                                tipoPersona: tipoPersona,
+                                telefono: telefonoController.text.trim(),
+                                rfc: rfcController.text.trim().isEmpty ? null : rfcController.text.trim(),
+                              );
+                          setDialogState(() {
+                            registrando = false;
+                            mensajeExito = respuesta.mensaje;
+                          });
+                        } on ApiException catch (e) {
+                          setDialogState(() {
+                            registrando = false;
+                            error = e.mensaje;
+                          });
+                        }
+                      },
+                child: registrando
+                    ? const SizedBox(
+                        height: 18,
+                        width: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                      )
+                    : const Text('Registrarme'),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+
+    nombreController.dispose();
+    emailController.dispose();
+    passwordController.dispose();
+    rfcController.dispose();
+    telefonoController.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final authState = ref.watch(authControllerProvider);
+    final cargando = authState.isLoading;
+    final mensajeError = authState.hasError ? _mensajeDeError(authState.error!) : null;
+
+    return Scaffold(
+      body: Stack(
+        children: [
+          // Textura de marca (el patrón oficial compartido por el cliente),
+          // muy sutil detrás del formulario — puramente decorativo.
+          Positioned.fill(
+            child: Opacity(
+              opacity: 0.5,
+              child: Image.asset(AppConfig.patronFondoAsset, fit: BoxFit.cover),
+            ),
+          ),
+          SafeArea(
+            child: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(24),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 400),
+                  child: Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(28),
+                      child: Form(
+                        key: _formKey,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Image.asset(AppConfig.logoIconoAsset, height: 96),
+                            const SizedBox(height: 12),
+                            Text(
+                              AppConfig.nombreApp,
+                              textAlign: TextAlign.center,
+                              style: Theme.of(context).textTheme.headlineSmall,
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              AppConfig.eslogan,
+                              textAlign: TextAlign.center,
+                              style: Theme.of(context).textTheme.bodyMedium,
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              'Inicia sesión para continuar',
+                              textAlign: TextAlign.center,
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                            const SizedBox(height: 24),
+                            if (mensajeError != null) ErrorBanner(mensaje: mensajeError),
+                            if (_esErrorDeCorreoSinConfirmar(mensajeError))
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: TextButton(
+                                  onPressed: _reenviarConfirmacionDesdeLogin,
+                                  child: const Text('¿No recibiste el correo? Reenviar enlace'),
+                                ),
+                              ),
+                            TextFormField(
+                              controller: _emailController,
+                              keyboardType: TextInputType.emailAddress,
+                              autofillHints: const [AutofillHints.email],
+                              decoration: const InputDecoration(labelText: 'Correo electrónico'),
+                              validator: (valor) =>
+                                  (valor == null || valor.trim().isEmpty) ? 'Ingresa tu correo.' : null,
+                              onFieldSubmitted: (_) => _iniciarSesion(),
+                            ),
+                            const SizedBox(height: 16),
+                            TextFormField(
+                              controller: _passwordController,
+                              obscureText: !_passwordVisible,
+                              autofillHints: const [AutofillHints.password],
+                              decoration: InputDecoration(
+                                labelText: 'Contraseña',
+                                suffixIcon: IconButton(
+                                  icon: Icon(_passwordVisible ? Icons.visibility_off : Icons.visibility),
+                                  onPressed: () => setState(() => _passwordVisible = !_passwordVisible),
+                                ),
+                              ),
+                              validator: (valor) =>
+                                  (valor == null || valor.isEmpty) ? 'Ingresa tu contraseña.' : null,
+                              onFieldSubmitted: (_) => _iniciarSesion(),
+                            ),
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: TextButton(
+                                onPressed: cargando ? null : _abrirDialogoRecuperarPassword,
+                                child: const Text('¿Olvidaste tu contraseña?'),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            FilledButton(
+                              onPressed: cargando ? null : _iniciarSesion,
+                              child: cargando
+                                  ? const SizedBox(
+                                      height: 20,
+                                      width: 20,
+                                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                    )
+                                  : const Text('Entrar'),
+                            ),
+                            const SizedBox(height: 12),
+                            TextButton(
+                              onPressed: cargando ? null : _abrirDialogoRegistro,
+                              child: const Text('¿No tienes cuenta? Regístrate'),
+                            ),
+                            const SizedBox(height: 8),
+                            const Row(
+                              children: [
+                                Expanded(child: Divider()),
+                                Padding(
+                                  padding: EdgeInsets.symmetric(horizontal: 8),
+                                  child: Text('o', style: TextStyle(color: Colors.black54)),
+                                ),
+                                Expanded(child: Divider()),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            OutlinedButton(
+                              onPressed: cargando ? null : _continuarComoInvitado,
+                              child: const Text('Continuar como invitado'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _mensajeDeError(Object error) {
+    // AuthController usa AsyncValue.guard, así que el error real (ApiException
+    // con el mensaje ya extraído del problem+json de la Api) viaja tal cual.
+    return error.toString();
+  }
+}

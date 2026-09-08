@@ -119,12 +119,32 @@
     }
 
     function notificarFlutter(payload) {
+      var payloadTexto = JSON.stringify(payload);
+
+      // Se manda ya serializado a texto (en vez de dejar que
+      // flutter_inappwebview serialice el objeto solo) para que el lado
+      // Dart decodifique siempre de la misma forma sin importar la
+      // plataforma — ver _alRecibirMensaje en tarjeta_openpay_webview.dart.
       if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
-        // Se manda ya serializado a texto (en vez de dejar que
-        // flutter_inappwebview serialice el objeto solo) para que el lado
-        // Dart decodifique siempre de la misma forma sin importar la
-        // plataforma — ver _alRecibirMensaje en tarjeta_openpay_webview.dart.
-        window.flutter_inappwebview.callHandler('OpenpayCanal', JSON.stringify(payload));
+        window.flutter_inappwebview.callHandler('OpenpayCanal', payloadTexto);
+      }
+
+      // Corrección (2026-09-05): en Flutter Web, flutter_inappwebview NO
+      // entrega este mensaje del lado de Dart (confirmado en su propia
+      // documentación: ninguno de sus 3 mecanismos de comunicación JS→Dart
+      // está soportado en Web) — por eso, aparte de lo de arriba, SIEMPRE
+      // se manda también por window.postMessage, el mecanismo nativo de
+      // cualquier navegador para que un iframe avise algo a quien lo
+      // contiene. En Android/iOS/macOS/Windows esto no tiene efecto (ahí
+      // funciona el flutter_inappwebview.callHandler de arriba y nadie
+      // escucha este postMessage — ver web_message_bridge_stub.dart), así
+      // que no hay riesgo de que el mensaje se procese dos veces.
+      try {
+        window.parent.postMessage(payloadTexto, '*');
+      } catch (errorPostMessage) {
+        // Sin efecto fuera de un navegador real (por ejemplo si algún día
+        // no hay window.parent) — no es un error que deba interrumpir el
+        // flujo, el canal de arriba puede seguir funcionando.
       }
     }
 

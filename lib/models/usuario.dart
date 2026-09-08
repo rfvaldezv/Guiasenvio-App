@@ -98,6 +98,58 @@ extension PermisoAdministrativoJson on PermisoAdministrativo {
       };
 }
 
+/// Esquema del bono por recomendar a un nuevo vendedor (ver
+/// Usuario.TipoBonoReferido en el backend) — Único se paga una sola vez, con
+/// la primera guía que venda el recomendado; Porcentaje y FijoPorGuia se
+/// acumulan con cada guía que venda.
+enum TipoBonoReferido { unico, porcentaje, fijoPorGuia }
+
+TipoBonoReferido tipoBonoReferidoFromJson(String valor) => switch (valor) {
+      'Unico' => TipoBonoReferido.unico,
+      'Porcentaje' => TipoBonoReferido.porcentaje,
+      'FijoPorGuia' => TipoBonoReferido.fijoPorGuia,
+      _ => throw ArgumentError('TipoBonoReferido desconocido: $valor'),
+    };
+
+extension TipoBonoReferidoJson on TipoBonoReferido {
+  String toJson() => switch (this) {
+        TipoBonoReferido.unico => 'Unico',
+        TipoBonoReferido.porcentaje => 'Porcentaje',
+        TipoBonoReferido.fijoPorGuia => 'FijoPorGuia',
+      };
+
+  String get etiqueta => switch (this) {
+        TipoBonoReferido.unico => 'Único (una sola vez)',
+        TipoBonoReferido.porcentaje => 'Porcentaje por guía',
+        TipoBonoReferido.fijoPorGuia => 'Monto fijo por guía',
+      };
+}
+
+/// Estado de aprobación de la recomendación de un vendedor (ver
+/// Usuario.EstadoReferido) — solo mientras está Aprobada se calcula el bono.
+enum EstadoReferido { pendiente, aprobada, rechazada }
+
+EstadoReferido estadoReferidoFromJson(String valor) => switch (valor) {
+      'Pendiente' => EstadoReferido.pendiente,
+      'Aprobada' => EstadoReferido.aprobada,
+      'Rechazada' => EstadoReferido.rechazada,
+      _ => throw ArgumentError('EstadoReferido desconocido: $valor'),
+    };
+
+extension EstadoReferidoJson on EstadoReferido {
+  String toJson() => switch (this) {
+        EstadoReferido.pendiente => 'Pendiente',
+        EstadoReferido.aprobada => 'Aprobada',
+        EstadoReferido.rechazada => 'Rechazada',
+      };
+
+  String get etiqueta => switch (this) {
+        EstadoReferido.pendiente => 'Pendiente',
+        EstadoReferido.aprobada => 'Aprobada',
+        EstadoReferido.rechazada => 'Rechazada',
+      };
+}
+
 class UsuarioDto {
   const UsuarioDto({
     required this.id,
@@ -110,8 +162,13 @@ class UsuarioDto {
     required this.rfc,
     required this.telefono,
     required this.esCorporativo,
+    this.puedeRegistrarUsuarios = false,
     required this.emailConfirmado,
     required this.permisosAdministrativos,
+    this.referidoPorVendedorId,
+    this.tipoBonoReferido,
+    this.montoBonoReferido,
+    this.estadoReferido,
   });
 
   final String id;
@@ -135,6 +192,12 @@ class UsuarioDto {
   /// propia sección en "Vendedores" aunque todavía no tenga ninguno.
   final bool esCorporativo;
 
+  /// Permiso explícito para que este Vendedor dé de alta usuarios (Agentes)
+  /// en "Mi equipo" (ver Usuario.PuedeRegistrarUsuarios) — solo tiene
+  /// sentido cuando [rol] es Vendedor. Por decisión de negocio nace SIEMPRE
+  /// en false; solo un Administrador lo habilita, uno por uno.
+  final bool puedeRegistrarUsuarios;
+
   /// false solo en una cuenta Mostrador recién auto-registrada desde el
   /// login que todavía no abre su enlace de activación (ver
   /// Usuario.EmailConfirmado) — cualquier otro rol/canal de alta siempre
@@ -144,6 +207,23 @@ class UsuarioDto {
   /// Cachuchas vigentes — solo tiene elementos cuando [rol] es
   /// [RolUsuario.administrativo]; siempre vacío para cualquier otro rol.
   final List<PermisoAdministrativo> permisosAdministrativos;
+
+  /// Id del vendedor que lo recomendó (ver Usuario.ReferidoPorVendedorId) —
+  /// solo tiene sentido cuando [rol] es Vendedor; null si nadie lo recomendó.
+  final String? referidoPorVendedorId;
+
+  /// Esquema del bono que cobra el recomendador por cada guía que venda
+  /// este vendedor — solo presente junto con [referidoPorVendedorId].
+  final TipoBonoReferido? tipoBonoReferido;
+
+  /// Monto (pesos si [tipoBonoReferido] es fijo, porcentaje si es
+  /// Porcentaje) del bono por recomendación — solo presente junto con
+  /// [referidoPorVendedorId].
+  final double? montoBonoReferido;
+
+  /// Estado de aprobación de la recomendación — solo mientras es Aprobada
+  /// se calcula el bono en cada guía que venda este vendedor.
+  final EstadoReferido? estadoReferido;
 
   factory UsuarioDto.fromJson(Map<String, dynamic> json) => UsuarioDto(
         id: json['id'] as String,
@@ -157,10 +237,19 @@ class UsuarioDto {
         rfc: json['rfc'] as String?,
         telefono: json['telefono'] as String?,
         esCorporativo: json['esCorporativo'] as bool? ?? false,
+        puedeRegistrarUsuarios: json['puedeRegistrarUsuarios'] as bool? ?? false,
         emailConfirmado: json['emailConfirmado'] as bool? ?? true,
         permisosAdministrativos: (json['permisosAdministrativos'] as List<dynamic>?)
                 ?.map((e) => permisoAdministrativoFromJson(e as String))
                 .toList() ??
             const [],
+        referidoPorVendedorId: json['referidoPorVendedorId'] as String?,
+        tipoBonoReferido: json['tipoBonoReferido'] == null
+            ? null
+            : tipoBonoReferidoFromJson(json['tipoBonoReferido'] as String),
+        montoBonoReferido: (json['montoBonoReferido'] as num?)?.toDouble(),
+        estadoReferido: json['estadoReferido'] == null
+            ? null
+            : estadoReferidoFromJson(json['estadoReferido'] as String),
       );
 }

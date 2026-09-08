@@ -9,6 +9,7 @@ class SesionUsuario {
     required this.rol,
     this.usuarioAgrupadorId,
     this.permisosAdministrativos = const [],
+    this.puedeRegistrarUsuarios = false,
   });
 
   final String usuarioId;
@@ -31,6 +32,13 @@ class SesionUsuario {
   /// mientras su sesión sigue abierta, no se refleja hasta que vuelva a
   /// iniciar sesión.
   final List<PermisoAdministrativo> permisosAdministrativos;
+
+  /// Solo tiene sentido cuando [rol] es Vendedor — si puede dar de alta
+  /// usuarios en "Mi equipo" (ver Usuario.PuedeRegistrarUsuarios). Igual que
+  /// [usuarioAgrupadorId]/[permisosAdministrativos], solo viaja en el login:
+  /// si un Administrador se lo cambia mientras la sesión sigue abierta, no
+  /// se refleja hasta que vuelva a iniciar sesión.
+  final bool puedeRegistrarUsuarios;
 
   bool get esAdministrador => rol == RolUsuario.administrador;
 

@@ -41,6 +41,32 @@ extension PeriodoCorteJson on PeriodoCorte {
       };
 }
 
+/// Origen de una comisión (ver Comisiones.OrigenComision en el backend):
+/// VentaPropia es la comisión normal por vender una guía; BonoReferido es
+/// el bono que cobra quien recomendó al vendedor que vendió esa guía (ver
+/// Usuario.ReferidoPorVendedorId / BonoReferidoEventHandler). Comparten toda
+/// la infraestructura de reportes/autorizar/pagar — solo cambia este campo
+/// y, en un bono, [ComisionDto.vendedorReferidoId].
+enum OrigenComision { ventaPropia, bonoReferido }
+
+OrigenComision origenComisionFromJson(String valor) => switch (valor) {
+      'VentaPropia' => OrigenComision.ventaPropia,
+      'BonoReferido' => OrigenComision.bonoReferido,
+      _ => throw ArgumentError('OrigenComision desconocido: $valor'),
+    };
+
+extension OrigenComisionJson on OrigenComision {
+  String toJson() => switch (this) {
+        OrigenComision.ventaPropia => 'VentaPropia',
+        OrigenComision.bonoReferido => 'BonoReferido',
+      };
+
+  String get etiqueta => switch (this) {
+        OrigenComision.ventaPropia => 'Venta propia',
+        OrigenComision.bonoReferido => 'Bono por recomendación',
+      };
+}
+
 enum EstadoComision { pendiente, autorizada, pagada }
 
 EstadoComision estadoComisionFromJson(String valor) => switch (valor) {
@@ -105,19 +131,24 @@ class ComisionDto {
     required this.id,
     required this.vendedorId,
     required this.guiaId,
-    required this.reglaComisionId,
+    this.reglaComisionId,
     required this.monto,
     required this.periodoInicio,
     required this.periodoFin,
     required this.estado,
     required this.fechaAutorizacion,
     required this.fechaPago,
+    this.origen = OrigenComision.ventaPropia,
+    this.vendedorReferidoId,
   });
 
   final String id;
   final String vendedorId;
   final String guiaId;
-  final String reglaComisionId;
+
+  /// Null cuando [origen] es BonoReferido — un bono por recomendación no
+  /// nace de una ReglaComision propia (ver Comision.CrearBonoReferido).
+  final String? reglaComisionId;
   final double monto;
   final DateTime periodoInicio;
   final DateTime periodoFin;
@@ -125,11 +156,18 @@ class ComisionDto {
   final DateTime? fechaAutorizacion;
   final DateTime? fechaPago;
 
+  /// VentaPropia (default) o BonoReferido — ver [OrigenComision].
+  final OrigenComision origen;
+
+  /// Solo presente cuando [origen] es BonoReferido: el vendedor recomendado
+  /// cuya guía disparó este bono (quien lo cobra sigue siendo [vendedorId]).
+  final String? vendedorReferidoId;
+
   factory ComisionDto.fromJson(Map<String, dynamic> json) => ComisionDto(
         id: json['id'] as String,
         vendedorId: json['vendedorId'] as String,
         guiaId: json['guiaId'] as String,
-        reglaComisionId: json['reglaComisionId'] as String,
+        reglaComisionId: json['reglaComisionId'] as String?,
         monto: (json['monto'] as num).toDouble(),
         periodoInicio: DateTime.parse(json['periodoInicio'] as String),
         periodoFin: DateTime.parse(json['periodoFin'] as String),
@@ -137,6 +175,8 @@ class ComisionDto {
         fechaAutorizacion:
             json['fechaAutorizacion'] == null ? null : DateTime.parse(json['fechaAutorizacion'] as String),
         fechaPago: json['fechaPago'] == null ? null : DateTime.parse(json['fechaPago'] as String),
+        origen: json['origen'] == null ? OrigenComision.ventaPropia : origenComisionFromJson(json['origen'] as String),
+        vendedorReferidoId: json['vendedorReferidoId'] as String?,
       );
 }
 

@@ -8,7 +8,7 @@ import '../../services/usuarios_service.dart';
 import 'alta_usuario_dialog.dart';
 import 'editar_usuario_dialog.dart';
 
-enum _AccionVendedor { editar, cambiarCorporativo, alternarCorporativo, alternarEstado }
+enum _AccionVendedor { editar, cambiarCorporativo, alternarCorporativo, alternarPuedeRegistrarUsuarios, alternarEstado }
 
 /// Pantalla exclusiva de Administrador: lista todos los vendedores, muestra
 /// a qué corporativo/agrupador pertenece cada uno, y permite reasignarlo o
@@ -36,7 +36,9 @@ class _VendedoresPageState extends ConsumerState<VendedoresPage> {
   bool _cargando = true;
   String? _mensajeError;
   List<UsuarioDto> _vendedores = [];
+  List<UsuarioDto> _referidosPendientes = [];
   final Set<String> _procesando = {};
+  final Set<String> _procesandoReferido = {};
 
   final _busquedaController = TextEditingController();
   bool? _filtroActivo;
@@ -115,13 +117,61 @@ class _VendedoresPageState extends ConsumerState<VendedoresPage> {
       _mensajeError = null;
     });
     try {
-      final vendedores = await ref.read(usuariosServiceProvider).listarVendedores();
+      final usuariosService = ref.read(usuariosServiceProvider);
+      final vendedores = await usuariosService.listarVendedores();
       vendedores.sort((a, b) => a.nombre.compareTo(b.nombre));
-      if (mounted) setState(() => _vendedores = vendedores);
+      final referidosPendientes = await usuariosService.listarReferidosPendientes();
+      if (mounted) {
+        setState(() {
+          _vendedores = vendedores;
+          _referidosPendientes = referidosPendientes;
+        });
+      }
     } on ApiException catch (e) {
       if (mounted) setState(() => _mensajeError = e.mensaje);
     } finally {
       if (mounted) setState(() => _cargando = false);
+    }
+  }
+
+  /// Nombre del vendedor que recomendó a [referido] — se resuelve contra el
+  /// catálogo ya cargado en vez de venir en el UsuarioDto.
+  String _nombreReferidor(UsuarioDto referido) {
+    final referidorId = referido.referidoPorVendedorId;
+    if (referidorId == null) return 'Alguien ya no disponible';
+    final referidor = _vendedores.where((v) => v.id == referidorId).toList();
+    return referidor.isEmpty ? 'Vendedor #${referidorId.substring(0, 8)}' : referidor.first.nombre;
+  }
+
+  Future<void> _aprobarReferido(UsuarioDto referido) async {
+    setState(() => _procesandoReferido.add(referido.id));
+    try {
+      await ref.read(usuariosServiceProvider).aprobarReferido(referido.id);
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Recomendación de ${referido.nombre} aprobada.')));
+      }
+      await _cargar();
+    } on ApiException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.mensaje)));
+    } finally {
+      if (mounted) setState(() => _procesandoReferido.remove(referido.id));
+    }
+  }
+
+  Future<void> _rechazarReferido(UsuarioDto referido) async {
+    setState(() => _procesandoReferido.add(referido.id));
+    try {
+      await ref.read(usuariosServiceProvider).rechazarReferido(referido.id);
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Recomendación de ${referido.nombre} rechazada.')));
+      }
+      await _cargar();
+    } on ApiException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.mensaje)));
+    } finally {
+      if (mounted) setState(() => _procesandoReferido.remove(referido.id));
     }
   }
 
@@ -171,11 +221,26 @@ class _VendedoresPageState extends ConsumerState<VendedoresPage> {
     }
   }
 
+  Future<void> _alternarPuedeRegistrarUsuarios(UsuarioDto vendedor) async {
+    setState(() => _procesando.add(vendedor.id));
+    try {
+      await ref
+          .read(usuariosServiceProvider)
+          .establecerPuedeRegistrarUsuarios(vendedor.id, !vendedor.puedeRegistrarUsuarios);
+      await _cargar();
+    } on ApiException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.mensaje)));
+    } finally {
+      if (mounted) setState(() => _procesando.remove(vendedor.id));
+    }
+  }
+
   Future<void> _ejecutarAccion(_AccionVendedor accion, UsuarioDto vendedor) {
     return switch (accion) {
       _AccionVendedor.editar => _editar(vendedor),
       _AccionVendedor.cambiarCorporativo => _cambiarCorporativo(vendedor),
       _AccionVendedor.alternarCorporativo => _alternarCorporativo(vendedor),
+      _AccionVendedor.alternarPuedeRegistrarUsuarios => _alternarPuedeRegistrarUsuarios(vendedor),
       _AccionVendedor.alternarEstado => _cambiarEstado(vendedor),
     };
   }
@@ -244,6 +309,7 @@ class _VendedoresPageState extends ConsumerState<VendedoresPage> {
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
               children: [
                 if (_mensajeError != null) ErrorBanner(mensaje: _mensajeError!),
+                if (_referidosPendientes.isNotEmpty) _seccionReferidosPendientes(context),
                 TextField(
                   controller: _busquedaController,
                   decoration: InputDecoration(
@@ -288,6 +354,74 @@ class _VendedoresPageState extends ConsumerState<VendedoresPage> {
         onPressed: _abrirAlta,
         icon: const Icon(Icons.person_add_alt_1),
         label: const Text('Nuevo vendedor'),
+      ),
+    );
+  }
+
+  /// Recomendaciones (alta con "Recomendado por") todavía sin aprobar o
+  /// rechazar — mientras no se aprueben, ninguna guía que venda el
+  /// recomendado genera bono para quien lo recomendó (ver
+  /// BonoReferidoEventHandler).
+  Widget _seccionReferidosPendientes(BuildContext context) {
+    return Card(
+      key: const ValueKey('referidos-pendientes'),
+      margin: const EdgeInsets.only(bottom: 16),
+      color: Theme.of(context).colorScheme.primaryContainer.withOpacity(0.35),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.campaign_outlined),
+                const SizedBox(width: 8),
+                Text(
+                  'Recomendaciones pendientes (${_referidosPendientes.length})',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            for (final referido in _referidosPendientes) ...[
+              const Divider(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(referido.nombre, style: Theme.of(context).textTheme.bodyLarge),
+                        Text(
+                          'Recomendado por ${_nombreReferidor(referido)} · '
+                          '${referido.tipoBonoReferido?.etiqueta ?? ''}'
+                          '${referido.montoBonoReferido != null ? ' · ${referido.montoBonoReferido}' : ''}',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (_procesandoReferido.contains(referido.id))
+                    const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 12),
+                      child: SizedBox(height: 16, width: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                    )
+                  else ...[
+                    TextButton(
+                      onPressed: () => _rechazarReferido(referido),
+                      child: const Text('Rechazar'),
+                    ),
+                    const SizedBox(width: 4),
+                    FilledButton(
+                      onPressed: () => _aprobarReferido(referido),
+                      child: const Text('Aprobar'),
+                    ),
+                  ],
+                ],
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }
@@ -387,6 +521,13 @@ class _VendedoresPageState extends ConsumerState<VendedoresPage> {
                         visualDensity: VisualDensity.compact,
                       ),
                     ],
+                    if (vendedor.puedeRegistrarUsuarios) ...[
+                      const SizedBox(height: 4),
+                      const Chip(
+                        label: Text('Puede dar de alta usuarios'),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ],
                   ],
                 ),
               ],
@@ -416,6 +557,12 @@ class _VendedoresPageState extends ConsumerState<VendedoresPage> {
                     PopupMenuItem(
                       value: _AccionVendedor.alternarCorporativo,
                       child: Text(vendedor.esCorporativo ? 'Quitar marca de corporativo' : 'Marcar como corporativo'),
+                    ),
+                    PopupMenuItem(
+                      value: _AccionVendedor.alternarPuedeRegistrarUsuarios,
+                      child: Text(vendedor.puedeRegistrarUsuarios
+                          ? 'Quitar permiso de dar de alta usuarios'
+                          : 'Dar permiso de dar de alta usuarios'),
                     ),
                     PopupMenuItem(
                       value: _AccionVendedor.alternarEstado,

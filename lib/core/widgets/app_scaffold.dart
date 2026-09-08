@@ -29,18 +29,29 @@ const _enlacesBase = [
 // propio) ni Administrador (usa Registrar directo) necesitan esta pantalla.
 // "Mi dashboard" va primero: es la nueva pantalla de aterrizaje con
 // gráficas/semáforos del negocio completo (él + su equipo de Agentes) — ver
-// DashboardsController.Vendedor.
-const _enlacesVendedor = [
-  _EnlaceNav('/vendedor/dashboard', 'Mi dashboard', Icons.dashboard_outlined),
-  ..._enlacesBase,
-  _EnlaceNav('/equipo', 'Mi equipo', Icons.groups_outlined),
-];
+// DashboardsController.Vendedor. "Mi equipo" solo se muestra si el
+// Administrador le habilitó el permiso (ver SesionUsuario.puedeRegistrarUsuarios
+// / Usuario.PuedeRegistrarUsuarios) — por default todo Vendedor nace sin él.
+// "Clientes" (ver ClientesPage): promueve a pantalla propia la edición de
+// datos que antes solo vivía dentro del Cotizador — para un Vendedor trae
+// sus propios clientes + los de todo su equipo ("hacia abajo", ver
+// ClientesController.ListarMiEquipo), a petición del negocio.
+List<_EnlaceNav> _enlacesVendedor(SesionUsuario sesion) => [
+      const _EnlaceNav('/vendedor/dashboard', 'Mi dashboard', Icons.dashboard_outlined),
+      ..._enlacesBase,
+      const _EnlaceNav('/clientes', 'Clientes', Icons.people_outline),
+      if (sesion.puedeRegistrarUsuarios)
+        const _EnlaceNav('/equipo', 'Mi equipo', Icons.groups_outlined),
+    ];
 
 // Agente y Mostrador comparten el mismo dashboard de autoservicio ("Mi
-// dashboard") — ver DashboardsController.MiDashboard.
+// dashboard") — ver DashboardsController.MiDashboard. "Clientes" aquí solo
+// trae los suyos propios (ver ClientesPage/ClientesController.ListarPorVendedor
+// con su propio id) — a diferencia de Vendedor, sin equipo que agregar.
 const _enlacesAgenteMostrador = [
   _EnlaceNav('/mi-dashboard', 'Mi dashboard', Icons.dashboard_outlined),
   ..._enlacesBase,
+  _EnlaceNav('/clientes', 'Clientes', Icons.people_outline),
 ];
 
 // Los invitados usan la cuenta reservada Invitado, COMPARTIDA por cualquier
@@ -63,6 +74,12 @@ const _enlacesAdmin = [
   _EnlaceNav('/admin/empresa', 'Datos de la empresa', Icons.business_outlined),
   _EnlaceNav('/admin/usuarios', 'Usuarios', Icons.person_add_alt_1_outlined),
   _EnlaceNav('/admin/vendedores', 'Vendedores', Icons.groups_outlined),
+  // A diferencia del resto de esta lista, ClientesPage elige por su cuenta
+  // qué mostrarle a Administrador (selector de vendedor primero — ver
+  // ClientesPage._ClientesAdmin) en vez de una pantalla de administración
+  // dedicada: la lista completa de clientes de toda la plataforma sin
+  // acotar sería inmanejable.
+  _EnlaceNav('/clientes', 'Clientes', Icons.people_outline),
   _EnlaceNav('/admin/proveedores', 'Proveedores', Icons.local_shipping),
   _EnlaceNav('/admin/tarifarios', 'Tarifarios', Icons.price_change_outlined),
   _EnlaceNav('/admin/comisiones', 'Comisiones', Icons.percent),
@@ -118,7 +135,7 @@ class AppScaffold extends ConsumerWidget {
       _ when sesion.esInvitado => _enlacesInvitado,
       _ when sesion.esSoporte => _enlacesSoporte,
       _ when sesion.esAdministrativo => _enlacesModulosDelegados(sesion),
-      _ when sesion.rol == RolUsuario.vendedor => _enlacesVendedor,
+      _ when sesion.rol == RolUsuario.vendedor => _enlacesVendedor(sesion),
       _ when sesion.esAgente || sesion.esMostrador => _enlacesAgenteMostrador,
       _ => _enlacesBase,
     };

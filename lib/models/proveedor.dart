@@ -54,6 +54,7 @@ class ProveedorDto {
     required this.tipoIntegracion,
     required this.activo,
     required this.cuentas,
+    this.soportaRecoleccion = false,
   });
 
   final String id;
@@ -62,6 +63,11 @@ class ProveedorDto {
   final TipoIntegracionProveedor tipoIntegracion;
   final bool activo;
   final List<CuentaDto> cuentas;
+
+  /// Si este proveedor tiene prendida la bandera de negocio "solicitar
+  /// recolección a domicilio" (ver Proveedor.SoportaRecoleccion en el
+  /// backend) — el Administrador la prende a mano desde este panel.
+  final bool soportaRecoleccion;
 
   factory ProveedorDto.fromJson(Map<String, dynamic> json) => ProveedorDto(
         id: json['id'] as String,
@@ -72,5 +78,6 @@ class ProveedorDto {
         cuentas: (json['cuentas'] as List<dynamic>? ?? [])
             .map((e) => CuentaDto.fromJson(e as Map<String, dynamic>))
             .toList(),
+        soportaRecoleccion: json['soportaRecoleccion'] as bool? ?? false,
       );
 }

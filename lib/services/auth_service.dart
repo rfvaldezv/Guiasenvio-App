@@ -13,6 +13,7 @@ class LoginResponse {
     required this.rol,
     this.usuarioAgrupadorId,
     this.permisosAdministrativos = const [],
+    this.puedeRegistrarUsuarios = false,
   });
 
   final String token;
@@ -29,6 +30,10 @@ class LoginResponse {
   /// AuthController.LoginResponse en el backend).
   final List<PermisoAdministrativo> permisosAdministrativos;
 
+  /// Solo tiene sentido cuando [rol] es "Vendedor" — si puede dar de alta
+  /// usuarios en "Mi equipo" (ver SesionUsuario.puedeRegistrarUsuarios).
+  final bool puedeRegistrarUsuarios;
+
   factory LoginResponse.fromJson(Map<String, dynamic> json) => LoginResponse(
         token: json['token'] as String,
         usuarioId: json['usuarioId'] as String,
@@ -39,6 +44,7 @@ class LoginResponse {
                 ?.map((e) => permisoAdministrativoFromJson(e as String))
                 .toList() ??
             const [],
+        puedeRegistrarUsuarios: json['puedeRegistrarUsuarios'] as bool? ?? false,
       );
 }
 

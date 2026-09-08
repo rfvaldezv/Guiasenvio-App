@@ -13,6 +13,7 @@ class RegistrarClienteRequest {
     required this.vendedorId,
     this.rfc,
     this.limiteCredito,
+    this.esOcasional = false,
   });
 
   final String razonSocial;
@@ -22,6 +23,11 @@ class RegistrarClienteRequest {
   final String? rfc;
   final double? limiteCredito;
 
+  /// Checkout de invitado (ver ClienteFinal.EsOcasional en el backend y
+  /// cotizador_page.dart _checkoutInvitado) — true solo cuando este cliente
+  /// se está creando al vuelo para cobrar una guía sin cliente seleccionado.
+  final bool esOcasional;
+
   Map<String, dynamic> toJson() => {
         'razonSocial': razonSocial,
         'email': email,
@@ -29,6 +35,7 @@ class RegistrarClienteRequest {
         'vendedorId': vendedorId,
         if (rfc != null) 'rfc': rfc,
         if (limiteCredito != null) 'limiteCredito': limiteCredito,
+        'esOcasional': esOcasional,
       };
 }
 
@@ -53,6 +60,19 @@ class ClientesService {
     try {
       final respuesta = await _dio.get<Map<String, dynamic>>('/clientes/$id');
       return ClienteFinalDto.fromJson(respuesta.data!);
+    } on DioException catch (e) {
+      throw mapearErrorDio(e);
+    }
+  }
+
+  /// Clientes propios + los de todo el equipo (cada Agente a cargo) —
+  /// respalda la pantalla "Clientes" para el rol Vendedor (ver
+  /// ClientesController.ListarMiEquipo). El vendedor autenticado se resuelve
+  /// del JWT en el backend, nunca se manda aquí.
+  Future<List<ClienteFinalDto>> listarMiEquipo() async {
+    try {
+      final respuesta = await _dio.get<List<dynamic>>('/clientes/mi-equipo');
+      return respuesta.data!.map((e) => ClienteFinalDto.fromJson(e as Map<String, dynamic>)).toList();
     } on DioException catch (e) {
       throw mapearErrorDio(e);
     }
@@ -99,6 +119,41 @@ class ClientesService {
     }
   }
 
+  /// Corrige los datos capturados al dar de alta (razón social, contacto,
+  /// RFC y los 3 datos de CFDI 4.0 del receptor) — nunca el esquema de pago
+  /// ni la tarjeta guardada, que tienen sus propias acciones (ver
+  /// ActualizarClienteCommand en el backend). El resultado no trae saldo
+  /// (siempre null aquí) — si se necesita, vuelve a consultar con
+  /// [obtenerPorId] después.
+  Future<ClienteFinalDto> actualizar(
+    String clienteFinalId, {
+    required String razonSocial,
+    required String email,
+    String? telefono,
+    String? rfc,
+    String? regimenFiscalReceptor,
+    String? usoCfdi,
+    String? codigoPostalFiscal,
+  }) async {
+    try {
+      final respuesta = await _dio.put<Map<String, dynamic>>(
+        '/clientes/$clienteFinalId',
+        data: {
+          'razonSocial': razonSocial,
+          'email': email,
+          if (telefono != null) 'telefono': telefono,
+          if (rfc != null) 'rfc': rfc,
+          if (regimenFiscalReceptor != null) 'regimenFiscalReceptor': regimenFiscalReceptor,
+          if (usoCfdi != null) 'usoCfdi': usoCfdi,
+          if (codigoPostalFiscal != null) 'codigoPostalFiscal': codigoPostalFiscal,
+        },
+      );
+      return ClienteFinalDto.fromJson(respuesta.data!);
+    } on DioException catch (e) {
+      throw mapearErrorDio(e);
+    }
+  }
+
   /// Registra (o reemplaza) la tarjeta guardada del cliente para el esquema
   /// PagoInmediato (Openpay) — [tokenTarjeta]/[deviceSessionId] vienen del
   /// WebView de Openpay.js (ver TarjetaOpenpayWebView), nunca del número de
@@ -131,6 +186,17 @@ class ClientesService {
   Future<void> eliminarMetodoPago(String clienteFinalId) async {
     try {
       await _dio.delete<void>('/clientes/$clienteFinalId/metodo-pago');
+    } on DioException catch (e) {
+      throw mapearErrorDio(e);
+    }
+  }
+
+  /// Checkout de invitado (ver ClienteFinal.EsOcasional en el backend): ya
+  /// cobrada la guía, el comprador aceptó guardar su tarjeta para la
+  /// próxima — este cliente deja de estar oculto del selector normal.
+  Future<void> convertirEnRegular(String clienteFinalId) async {
+    try {
+      await _dio.post<void>('/clientes/$clienteFinalId/convertir-en-regular');
     } on DioException catch (e) {
       throw mapearErrorDio(e);
     }

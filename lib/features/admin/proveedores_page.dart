@@ -93,6 +93,25 @@ class _ProveedoresPageState extends ConsumerState<ProveedoresPage> {
     }
   }
 
+  /// Ver Proveedor.SoportaRecoleccion en el backend — prende/apaga si este
+  /// proveedor ofrece "solicitar recolección a domicilio" al generar una
+  /// guía. Independiente de si el adapter ya tiene la llamada real
+  /// implementada (por ahora ninguno la tiene): mientras tanto, la guía solo
+  /// registra la intención (ver Guia.RecoleccionSolicitada).
+  Future<void> _alternarSoportaRecoleccion(ProveedorDto proveedor) async {
+    setState(() => _procesando.add(proveedor.id));
+    try {
+      await ref
+          .read(proveedoresServiceProvider)
+          .establecerSoportaRecoleccion(proveedor.id, !proveedor.soportaRecoleccion);
+      await _cargar();
+    } on ApiException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.mensaje)));
+    } finally {
+      if (mounted) setState(() => _procesando.remove(proveedor.id));
+    }
+  }
+
   Future<void> _agregarCuenta(ProveedorDto proveedor) async {
     final nueva = await showDialog<CuentaDto>(
       context: context,
@@ -224,6 +243,14 @@ class _ProveedoresPageState extends ConsumerState<ProveedoresPage> {
               ],
             ),
             const SizedBox(height: 8),
+            SwitchListTile(
+              value: proveedor.soportaRecoleccion,
+              onChanged: procesando ? null : (_) => _alternarSoportaRecoleccion(proveedor),
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: const Text('Solicitar recolección a domicilio'),
+              subtitle: const Text('Muestra la opción al vendedor al generar una guía con este proveedor.'),
+            ),
             Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [

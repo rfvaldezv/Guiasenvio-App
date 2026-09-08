@@ -28,6 +28,12 @@ class SecureStorage {
   /// es Administrativo o no tiene ninguna cachucha todavía.
   static const String _clavePermisosAdministrativos = 'guiasEnvio.permisosAdministrativos';
 
+  /// Si el usuario (Vendedor) puede dar de alta usuarios en "Mi equipo" —
+  /// ver SesionUsuario.puedeRegistrarUsuarios. Igual que
+  /// [_clavePermisosAdministrativos], solo se escribe cuando es true; su
+  /// ausencia se lee como false.
+  static const String _clavePuedeRegistrarUsuarios = 'guiasEnvio.puedeRegistrarUsuarios';
+
   Future<void> guardarSesion({
     required String token,
     required String usuarioId,
@@ -35,6 +41,7 @@ class SecureStorage {
     required String rol,
     String? usuarioAgrupadorId,
     List<String> permisosAdministrativos = const [],
+    bool puedeRegistrarUsuarios = false,
   }) async {
     // IMPORTANTE: se escriben una por una (no con Future.wait) porque en
     // desktop (Windows/Linux) flutter_secure_storage no tiene una ranura
@@ -64,6 +71,11 @@ class SecureStorage {
     } else {
       await _storage.write(key: _clavePermisosAdministrativos, value: permisosAdministrativos.join(','));
     }
+    if (puedeRegistrarUsuarios) {
+      await _storage.write(key: _clavePuedeRegistrarUsuarios, value: '1');
+    } else {
+      await _storage.delete(key: _clavePuedeRegistrarUsuarios);
+    }
   }
 
   Future<String?> leerToken() => _storage.read(key: _claveToken);
@@ -87,6 +99,7 @@ class SecureStorage {
       _storage.read(key: _claveRol),
       _storage.read(key: _claveUsuarioAgrupadorId),
       _storage.read(key: _clavePermisosAdministrativos),
+      _storage.read(key: _clavePuedeRegistrarUsuarios),
     ]);
 
     final token = valores[0];
@@ -95,6 +108,7 @@ class SecureStorage {
     final rol = valores[3];
     final usuarioAgrupadorId = valores[4];
     final permisosAdministrativos = valores[5];
+    final puedeRegistrarUsuarios = valores[6];
 
     if (token == null || usuarioId == null || nombre == null || rol == null) {
       return null;
@@ -107,6 +121,7 @@ class SecureStorage {
       'rol': rol,
       if (usuarioAgrupadorId != null) 'usuarioAgrupadorId': usuarioAgrupadorId,
       if (permisosAdministrativos != null) 'permisosAdministrativos': permisosAdministrativos,
+      if (puedeRegistrarUsuarios != null) 'puedeRegistrarUsuarios': puedeRegistrarUsuarios,
     };
   }
 
@@ -120,5 +135,6 @@ class SecureStorage {
     await _storage.delete(key: _claveRol);
     await _storage.delete(key: _claveUsuarioAgrupadorId);
     await _storage.delete(key: _clavePermisosAdministrativos);
+    await _storage.delete(key: _clavePuedeRegistrarUsuarios);
   }
 }

@@ -6,6 +6,7 @@ import '../../core/network/api_exception.dart';
 import '../../core/widgets/error_banner.dart';
 import '../../models/usuario.dart';
 import '../../services/usuarios_service.dart';
+import 'eliminar_cuenta_dialog.dart';
 
 /// "Mi perfil": autoservicio para que CUALQUIER usuario autenticado (todos
 /// los roles salvo Invitado — ver app_router.dart, que a esa cuenta
@@ -116,6 +117,34 @@ class _PerfilPageState extends ConsumerState<PerfilPage> {
     } finally {
       if (mounted) setState(() => _guardandoDatos = false);
     }
+  }
+
+  /// Abre el diálogo de confirmación (ver EliminarCuentaDialog) y, si la
+  /// cuenta se eliminó (regresa `true`), avisa con un diálogo bloqueante y
+  /// cierra la sesión local — el router (app_router.dart) regresa solo a
+  /// /login en cuanto el estado de sesión queda en null.
+  Future<void> _abrirEliminarCuenta() async {
+    final eliminada = await showDialog<bool>(
+      context: context,
+      builder: (_) => const EliminarCuentaDialog(),
+    );
+    if (eliminada != true || !mounted) return;
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => AlertDialog(
+        title: const Text('Cuenta eliminada'),
+        content: const Text('Tu cuenta se eliminó correctamente. Vas a cerrar sesión.'),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Entendido'),
+          ),
+        ],
+      ),
+    );
+    if (mounted) await ref.read(authControllerProvider.notifier).cerrarSesion();
   }
 
   Future<void> _cambiarPassword() async {
@@ -315,6 +344,40 @@ class _PerfilPageState extends ConsumerState<PerfilPage> {
                       ),
                     ],
                   ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Card(
+              color: Colors.red.shade50,
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      'Zona de riesgo',
+                      style: Theme.of(context).textTheme.titleLarge?.copyWith(color: Colors.red.shade900),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Eliminar tu cuenta borra tus datos personales de forma permanente y no se puede deshacer '
+                      'desde la app.',
+                      style: TextStyle(color: Colors.red.shade900),
+                    ),
+                    const SizedBox(height: 16),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.red.shade700,
+                          side: BorderSide(color: Colors.red.shade700),
+                        ),
+                        onPressed: _abrirEliminarCuenta,
+                        child: const Text('Eliminar mi cuenta'),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),

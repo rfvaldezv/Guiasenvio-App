@@ -13,9 +13,11 @@ import '../../services/clientes_service.dart';
 import '../../services/cotizaciones_service.dart';
 import '../../services/guias_service.dart';
 import '../guias/pdf_guia_page.dart';
+import '../pagos/editar_cliente_dialog.dart';
 import '../pagos/gestionar_metodo_pago_page.dart';
+import '../pagos/tarjeta_openpay_webview.dart';
 
-enum _PasoCotizador { formulario, opciones, cotizada, formularioGuia, confirmada }
+enum _PasoCotizador { formulario, opciones, formularioGuia, confirmada }
 
 final _formatoMoneda = NumberFormat.currency(locale: 'es_MX', symbol: r'$');
 final _formatoFecha = DateFormat('d MMM y, HH:mm', 'es_MX');
@@ -67,16 +69,28 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
   bool _cargandoDatosIniciales = true;
   bool _cargandoAccion = false;
 
-  /// CuentaId de la opción que se está procesando ahora mismo (mientras se
-  /// llama a _elegirOpcion) — permite mostrar "Procesando..." solo en la
-  /// tarjeta que el usuario tocó, en vez de dejarlo con duda sobre qué
-  /// opción eligió mientras dura la llamada real a la paquetería.
-  String? _cuentaIdProcesando;
+  /// Clave (ver [_claveOpcion]) de la opción que se está procesando ahora
+  /// mismo (mientras se llama a _elegirOpcion) — permite mostrar
+  /// "Procesando..." solo en la tarjeta que el usuario tocó, en vez de
+  /// dejarlo con duda sobre qué opción eligió mientras dura la llamada real
+  /// a la paquetería. Ya no basta con cuentaId solo: desde que un agregador
+  /// multi-paquetería (Manuable) puede devolver varias opciones para la
+  /// MISMA cuenta (una por paqueteriaReal), dos tarjetas distintas pueden
+  /// compartir cuentaId.
+  String? _claveOpcionProcesando;
   String? _mensajeError;
 
   List<ClienteFinalDto> _clientes = [];
   ClienteFinalDto? _clienteSeleccionado;
   List<OpcionCotizacionDto> _opciones = [];
+
+  /// La opción que el vendedor eligió (ver [_elegirOpcion]) — se conserva
+  /// aparte de [_cotizacion] porque CotizacionDto no trae
+  /// [OpcionCotizacionDto.soportaRecoleccion], y esa bandera es lo que
+  /// decide si se muestra el checkbox de recolección en la pantalla de
+  /// captura de guía.
+  OpcionCotizacionDto? _opcionElegida;
+  bool _solicitarRecoleccion = false;
 
   CotizacionDto? _cotizacion;
   GuiaDto? _guiaGenerada;
@@ -135,6 +149,13 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
     return sesion?.esMostrador == true || sesion?.esAgente == true;
   }
 
+  /// Un Agente nunca elige cliente: el Agente ES el cliente final
+  /// (ClienteFinal.UsuarioId, ligado 1:1 desde que se registró) — por eso la
+  /// sección de "Cliente" de [_construirFormularioGuia] se oculta por
+  /// completo para este rol, y [_generarGuia] siempre manda clienteFinalId
+  /// null (el backend lo resuelve solo a partir del JWT).
+  bool get _esAgente => ref.read(authControllerProvider).valueOrNull?.esAgente == true;
+
   /// El tarifario "de grupo" (ver ITarifarioRepository.ObtenerAplicableAsync)
   /// está ligado al id del VENDEDOR dueño de la lista de precios negociada,
   /// nunca al de quien cotiza directamente — así que la clave correcta es:
@@ -170,9 +191,9 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
 
   /// Vuelve a consultar un cliente y actualiza su copia en [_clientes] (y en
   /// [_clienteSeleccionado], si es el mismo) — se usa después de gestionar
-  /// su tarjeta de Openpay (ver el botón de tarjeta en
-  /// _elegirClienteYAceptar y el aviso en _construirFormularioGuia) para
-  /// reflejar tieneTarjetaGuardada tal como quedó en el backend.
+  /// su tarjeta de Openpay (ver el botón de tarjeta y el aviso, ambos en
+  /// [_construirFormularioGuia]) para reflejar tieneTarjetaGuardada tal
+  /// como quedó en el backend.
   Future<void> _refrescarCliente(String clienteFinalId) async {
     try {
       final actualizado = await ref.read(clientesServiceProvider).obtenerPorId(clienteFinalId);
@@ -336,8 +357,12 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
             'Ninguna cuenta activa pudo cotizar este envío en este momento. Intenta de nuevo más tarde o contacta al administrador.');
         return;
       }
+      // Más barata primero — ayuda a comparar de un vistazo, pero elegir
+      // sigue siendo decisión del vendedor (ver el texto de la pantalla):
+      // no se oculta ni resalta como "recomendada" ninguna en particular.
+      final opcionesOrdenadas = [...opciones]..sort((a, b) => a.precio.compareTo(b.precio));
       setState(() {
-        _opciones = opciones;
+        _opciones = opcionesOrdenadas;
         _paso = _PasoCotizador.opciones;
       });
     } on ApiException catch (e) {
@@ -355,10 +380,18 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
     });
   }
 
+  /// Clave estable de una opción dentro de [_opciones]: cuentaId ya no
+  /// alcanza por sí solo (ver [_claveOpcionProcesando]) porque Manuable
+  /// puede devolver varias opciones para la misma cuenta — una por
+  /// paqueteriaReal, y dentro de una misma paqueteriaReal, una por servicio
+  /// (p. ej. Estafeta Terrestre vs. Estafeta Día siguiente).
+  String _claveOpcion(OpcionCotizacionDto opcion) =>
+      '${opcion.cuentaId}|${opcion.paqueteriaReal ?? ''}|${opcion.servicio ?? ''}';
+
   Future<void> _elegirOpcion(OpcionCotizacionDto opcion) async {
     setState(() {
       _cargandoAccion = true;
-      _cuentaIdProcesando = opcion.cuentaId;
+      _claveOpcionProcesando = _claveOpcion(opcion);
       _mensajeError = null;
     });
     try {
@@ -375,12 +408,23 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
               altoCm: double.parse(_altoController.text.trim()),
               usuarioAgrupadorId: _usuarioAgrupadorIdParaTarifario,
               esMostrador: _esMostrador,
+              // Para un agregador multi-paquetería (Manuable): que se genere
+              // la guía real con la MISMA paquetería (y servicio) que el
+              // vendedor vio y eligió aquí, no con la más barata del momento
+              // — ver CrearCotizacionCommand.PaqueteriaSeleccionada/
+              // ServicioSeleccionado en el backend. Null para proveedores de
+              // una sola paquetería (Ventromoda/FedEx/DHL/Stub), que los
+              // ignoran.
+              paqueteriaSeleccionada: opcion.paqueteriaReal,
+              servicioSeleccionado: opcion.servicio,
             ),
           );
       setState(() {
         _cotizacion = cotizacion;
         _opciones = [];
-        _paso = _PasoCotizador.cotizada;
+        _opcionElegida = opcion;
+        _solicitarRecoleccion = false;
+        _paso = _PasoCotizador.formularioGuia;
       });
     } on ApiException catch (e) {
       setState(() => _mensajeError = e.mensaje);
@@ -388,7 +432,7 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
       if (mounted) {
         setState(() {
           _cargandoAccion = false;
-          _cuentaIdProcesando = null;
+          _claveOpcionProcesando = null;
         });
       }
     }
@@ -414,143 +458,295 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
     }
   }
 
-  /// Un Agente nunca elige cliente: el Agente ES el cliente final (ClienteFinal.UsuarioId,
-  /// ligado 1:1 desde que se registró) — el backend lo resuelve solo a
-  /// partir del JWT cuando se manda null (ver AceptarCotizacionCommand).
-  /// Cualquier otro rol con cartera propia (Vendedor, Mostrador,
-  /// Administrador) sí pasa por el diálogo de elegir/crear cliente.
-  Future<void> _aceptarSegunRol() async {
-    final sesion = ref.read(authControllerProvider).valueOrNull;
-    if (sesion != null && sesion.esAgente) {
-      await _aceptarCotizacion(null);
-    } else {
-      await _elegirClienteYAceptar();
-    }
-  }
+  /// Checkout de invitado: cuando se deja "Cliente" sin tocar (nada
+  /// seleccionado) esta app SIEMPRE cobra por Openpay — no existe el
+  /// efectivo dentro de la app (ver ClienteFinal.EsOcasional en el
+  /// backend), así que ya no hay una "venta de mostrador" silenciosa sin
+  /// cobro. Pide nombre/correo del comprador, abre el WebView de tarjeta,
+  /// crea un ClienteFinal marcado EsOcasional=true (oculto del selector
+  /// normal — ver RegistrarClienteCommand) con esa tarjeta ya guardada
+  /// (Openpay exige un customer+tarjeta para poder cobrar, no hay forma de
+  /// cobrar "anónimo" con un token de un solo uso) y deja ese cliente
+  /// seleccionado para que el resto de [_generarGuia] cobre exactamente
+  /// igual que con cualquier cliente PagoInmediato. Regresa si debe
+  /// continuar.
+  Future<bool> _checkoutInvitado() async {
+    final datos = await _pedirDatosComprador();
+    if (datos == null || !mounted) return false;
 
-  /// El cliente final es un dato de facturación: no hacía falta para
-  /// cotizar, así que se pide (o se da de alta) hasta este momento, justo
-  /// antes de aceptar. Muestra un diálogo para elegir uno existente o crear
-  /// uno nuevo (reutilizando el mismo formulario de alta), y hasta entonces
-  /// llama a aceptar. Nunca se llama para un Agente — ver [_aceptarSegunRol].
-  Future<void> _elegirClienteYAceptar() async {
-    final formKey = GlobalKey<FormState>();
-    ClienteFinalDto? clienteElegido = _clienteSeleccionado;
+    // El diálogo que se acaba de cerrar todavía sigue su animación de salida
+    // (fade/scale, ~150ms) unos frames después de que el await de arriba
+    // regresa. Empujar aquí mismo la ruta del WebView de tarjeta — que monta
+    // un platform view real (flutter_inappwebview_windows) — mientras esa
+    // transición sigue en curso fue justo lo que causó, en la prueba, la
+    // cascada "TextEditingController used after being disposed" →
+    // "'_dependents.isEmpty': is not true" → "'attached': is not true" en
+    // _CustomPlatformViewState._reportWidgetPosition. Soltar el foco y
+    // esperar a que la transición del diálogo termine antes de empujar evita
+    // la carrera (300ms da margen de sobra sobre los ~150ms del diálogo).
+    FocusManager.instance.primaryFocus?.unfocus();
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    if (!mounted) return false;
 
-    final confirmado = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) {
-        return StatefulBuilder(
-          builder: (dialogContext, setDialogState) => AlertDialog(
-            title: const Text('Cliente para facturación'),
-            content: Form(
-              key: formKey,
-              child: Row(
-                children: [
-                  Expanded(
-                    child: DropdownButtonFormField<ClienteFinalDto>(
-                      initialValue: clienteElegido,
-                      isExpanded: true,
-                      decoration: const InputDecoration(labelText: 'Cliente'),
-                      items: _clientes
-                          .map((c) => DropdownMenuItem(value: c, child: Text(c.razonSocial, overflow: TextOverflow.ellipsis)))
-                          .toList(),
-                      onChanged: (valor) => setDialogState(() => clienteElegido = valor),
-                      validator: (valor) => valor == null ? 'Elige un cliente.' : null,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  IconButton(
-                    tooltip: 'Nuevo cliente',
-                    icon: const Icon(Icons.person_add_alt_1),
-                    onPressed: () async {
-                      await _abrirDialogoNuevoCliente();
-                      setDialogState(() => clienteElegido = _clienteSeleccionado);
-                    },
-                  ),
-                  // Solo para esquema de pago inmediato (Openpay) — sin
-                  // esto, un cliente sin tarjeta guardada llegaría hasta
-                  // "Generar guía" para enterarse ahí de que le falta (ver
-                  // el aviso en _construirFormularioGuia). Siempre visible
-                  // para ese esquema, tenga o no ya una tarjeta guardada
-                  // (ver README, requisito confirmado con el cliente).
-                  if (clienteElegido?.tipoPago == TipoPagoCliente.pagoInmediato) ...[
-                    const SizedBox(width: 4),
-                    IconButton(
-                      tooltip: 'Tarjeta guardada',
-                      icon: Icon(
-                        clienteElegido!.tieneTarjetaGuardada ? Icons.credit_card : Icons.credit_card_off_outlined,
-                      ),
-                      onPressed: () async {
-                        final clienteActual = clienteElegido!;
-                        await Navigator.of(dialogContext).push(
-                          MaterialPageRoute(builder: (_) => GestionarMetodoPagoPage(cliente: clienteActual)),
-                        );
-                        await _refrescarCliente(clienteActual.id);
-                        setDialogState(() => clienteElegido = _clientes.firstWhere(
-                              (c) => c.id == clienteActual.id,
-                              orElse: () => clienteActual,
-                            ));
-                      },
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(dialogContext).pop(false),
-                child: const Text('Cancelar'),
-              ),
-              FilledButton(
-                onPressed: () {
-                  if (!formKey.currentState!.validate()) return;
-                  Navigator.of(dialogContext).pop(true);
-                },
-                child: const Text('Continuar'),
-              ),
-            ],
-          ),
-        );
-      },
-    );
+    final tarjeta = await TarjetaOpenpayWebView.abrir(context);
+    if (tarjeta == null || !mounted) return false;
 
-    if (confirmado != true || clienteElegido == null) return;
-    setState(() => _clienteSeleccionado = clienteElegido);
-    await _aceptarCotizacion(clienteElegido!.id);
-  }
-
-  /// [clienteFinalId] null solo para un Agente (ver [_aceptarSegunRol]) — el
-  /// backend lo resuelve solo a partir del JWT en ese caso.
-  Future<void> _aceptarCotizacion(String? clienteFinalId) async {
     setState(() {
       _cargandoAccion = true;
       _mensajeError = null;
     });
     try {
-      final cotizacion = await ref.read(cotizacionesServiceProvider).aceptar(_cotizacion!.id, clienteFinalId);
+      final cliente = await ref.read(clientesServiceProvider).registrar(
+            RegistrarClienteRequest(
+              razonSocial: datos.nombre,
+              email: datos.email,
+              tipoPago: TipoPagoCliente.pagoInmediato,
+              vendedorId: _vendedorId,
+              esOcasional: true,
+            ),
+          );
+      final clienteConTarjeta = await ref.read(clientesServiceProvider).registrarMetodoPago(
+            cliente.id,
+            tokenTarjeta: tarjeta.tokenTarjeta,
+            deviceSessionId: tarjeta.deviceSessionId,
+            // El comprador ya autorizó al llenar el formulario de tarjeta de
+            // este mismo checkout — a diferencia de GestionarMetodoPagoPage,
+            // no hace falta un diálogo aparte pidiéndolo otra vez.
+            autorizado: true,
+          );
+      if (!mounted) return false;
       setState(() {
-        _cotizacion = cotizacion;
-        _paso = _PasoCotizador.formularioGuia;
+        _clientes = [..._clientes, clienteConTarjeta];
+        _clienteSeleccionado = clienteConTarjeta;
       });
+      return true;
     } on ApiException catch (e) {
       setState(() => _mensajeError = e.mensaje);
+      return false;
     } finally {
       if (mounted) setState(() => _cargandoAccion = false);
     }
   }
 
+  /// Nombre/correo de quien paga en un checkout de invitado — Openpay exige
+  /// ambos para dar de alta el customer (ver OpenpayPasarelaAdapter.RegistrarTarjetaAsync);
+  /// de paso sirven para identificar después a quién pertenece esa guía.
+  Future<({String nombre, String email})?> _pedirDatosComprador() async {
+    final formKey = GlobalKey<FormState>();
+    final nombreController = TextEditingController();
+    final emailController = TextEditingController();
+
+    final resultado = await showDialog<({String nombre, String email})>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Datos para el cobro'),
+        content: Form(
+          key: formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text('No se seleccionó un cliente — esta guía se cobrará de inmediato con tarjeta.'),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: nombreController,
+                decoration: const InputDecoration(labelText: 'Nombre de quien paga'),
+                validator: (v) => (v == null || v.trim().isEmpty) ? 'Requerido.' : null,
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: emailController,
+                keyboardType: TextInputType.emailAddress,
+                decoration: const InputDecoration(labelText: 'Correo electrónico'),
+                validator: (v) => (v == null || v.trim().isEmpty) ? 'Requerido.' : null,
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(dialogContext).pop(), child: const Text('Cancelar')),
+          FilledButton(
+            onPressed: () {
+              if (!formKey.currentState!.validate()) return;
+              // Soltar el foco antes del pop — ver el comentario en
+              // _checkoutInvitado sobre el assert "_dependents.isEmpty".
+              FocusManager.instance.primaryFocus?.unfocus();
+              Navigator.of(dialogContext).pop((nombre: nombreController.text.trim(), email: emailController.text.trim()));
+            },
+            child: const Text('Continuar a pago'),
+          ),
+        ],
+      ),
+    );
+
+    // A propósito NO se llama nombreController.dispose()/emailController.dispose()
+    // aquí: el AlertDialog sigue su animación de salida (fade/scale) por unos
+    // frames más después de que este await regresa, y en esos frames el
+    // framework todavía reconstruye los TextFormField — si el controller ya
+    // está disposed en ese punto, truena con "A TextEditingController was
+    // used after being disposed." (justo lo que pasó en la prueba) y arrastra
+    // una cascada de asserts más (incluida la del WebView de Openpay al
+    // empujarse a continuación). Son controllers locales de esta función, sin
+    // ningún listener externo ni referencia larga — al salir de scope quedan
+    // disponibles para el garbage collector sin necesidad de dispose()
+    // explícito, así que omitirlo aquí es seguro.
+    return resultado;
+  }
+
+  /// Ya generada y cobrada la guía de un checkout de invitado, le pregunta
+  /// al vendedor si el comprador quiere guardar su tarjeta para la próxima
+  /// — si acepta, el cliente (creado EsOcasional=true) pasa a verse como
+  /// cualquier otro (ver ClientesService.convertirEnRegular). Si no, no se
+  /// hace nada más: quedó como una compra aislada.
+  Future<void> _preguntarSiGuardarTarjeta(ClienteFinalDto cliente) async {
+    final guardar = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('¿Guardar esta tarjeta?'),
+        content: Text(
+          'La guía ya se generó y se cobró correctamente. ¿Quieres guardar los datos de esta tarjeta para la '
+          'próxima compra de "${cliente.razonSocial}"? Si no, este cobro quedó como una compra aislada.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('No, fue aislada')),
+          FilledButton(onPressed: () => Navigator.of(dialogContext).pop(true), child: const Text('Sí, guardar')),
+        ],
+      ),
+    );
+    if (guardar != true || !mounted) return;
+
+    try {
+      await ref.read(clientesServiceProvider).convertirEnRegular(cliente.id);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Listo — "${cliente.razonSocial}" ya aparece en tu lista de clientes.')),
+        );
+      }
+    } on ApiException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('No se pudo guardar: ${e.mensaje}')));
+      }
+    }
+  }
+
+  /// Acepta la cotización (si todavía no estaba aceptada) y genera la guía
+  /// real en un solo paso — la pantalla de captura de remitente/destinatario
+  /// (ver [_construirFormularioGuia]) es también donde se elige el cliente,
+  /// y, si aplica, se pide recolección a domicilio. Separado en dos
+  /// llamadas (aceptar, luego generar) para poder reintentar sin volver a
+  /// aceptar si la generación falla a medio camino (p. ej. datos
+  /// incompletos para el proveedor) — Cotizacion.Aceptar no se puede llamar
+  /// dos veces sobre la misma cotización.
+  /// Muestra un resumen del costo de la guía contra el esquema de pago del
+  /// cliente ANTES de aceptar/generar, y regresa si debe continuar. Para
+  /// Crédito/Prepago, si el saldo no alcanza, el diálogo solo deja "Entendido"
+  /// (sin "Continuar") — evita un viaje al servidor para enterarse de lo
+  /// mismo que ya sabemos aquí, aunque la validación real sigue estando del
+  /// lado del servidor de todas formas (ver GenerarGuiaCommandHandler, por
+  /// si el saldo cambió desde que se cargó este cliente). Para PagoInmediato
+  /// no hay nada que bloquear aquí — la tarjeta guardada ya se exige más
+  /// arriba en esta pantalla — solo se avisa que se va a cobrar antes de que
+  /// pase, ya que el cobro real sigue pasando del lado del servidor al
+  /// generar.
+  Future<bool> _confirmarPagoAntesDeGenerar(ClienteFinalDto cliente) async {
+    final costo = _cotizacion!.precioCotizado;
+    String titulo;
+    String mensaje;
+    var alcanza = true;
+
+    switch (cliente.tipoPago) {
+      case TipoPagoCliente.credito:
+        final limite = cliente.limiteCredito ?? 0;
+        final saldoActual = cliente.saldoActual ?? 0;
+        final disponible = limite - saldoActual;
+        alcanza = costo <= disponible;
+        titulo = alcanza ? 'Crédito disponible' : 'Crédito insuficiente';
+        mensaje = alcanza
+            ? 'Este cliente tiene ${_formatoMoneda.format(disponible)} de crédito disponible. '
+                'Esta guía cuesta ${_formatoMoneda.format(costo)} y se cargará a su cuenta. ¿Continuar?'
+            : 'Este cliente solo tiene ${_formatoMoneda.format(disponible)} de crédito disponible y '
+                'esta guía cuesta ${_formatoMoneda.format(costo)}. No se puede generar hasta que abone a '
+                'su cuenta o le aumentes el límite de crédito.';
+        break;
+      case TipoPagoCliente.prepago:
+        final saldoDisponible = cliente.saldoDisponiblePrepago ?? 0;
+        alcanza = costo <= saldoDisponible;
+        titulo = alcanza ? 'Saldo disponible' : 'Saldo insuficiente';
+        mensaje = alcanza
+            ? 'Este cliente tiene ${_formatoMoneda.format(saldoDisponible)} de saldo prepagado. '
+                'Esta guía cuesta ${_formatoMoneda.format(costo)} y se descontará de su saldo. ¿Continuar?'
+            : 'Este cliente solo tiene ${_formatoMoneda.format(saldoDisponible)} de saldo prepagado y '
+                'esta guía cuesta ${_formatoMoneda.format(costo)} — le faltan '
+                '${_formatoMoneda.format(costo - saldoDisponible)}. Recárgale saldo antes de generar la guía.';
+        break;
+      case TipoPagoCliente.pagoInmediato:
+        titulo = 'Cobro por evento';
+        final tarjeta = cliente.tarjetaUltimosDigitos != null ? ' terminada en ${cliente.tarjetaUltimosDigitos}' : '';
+        mensaje = 'Se cobrará ${_formatoMoneda.format(costo)} a la tarjeta$tarjeta de este cliente al generar '
+            'la guía. ¿Confirmar?';
+        break;
+    }
+
+    if (!mounted) return false;
+    final confirmado = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(titulo),
+        content: Text(mensaje),
+        actions: [
+          if (alcanza)
+            TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancelar')),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(alcanza),
+            child: Text(alcanza ? 'Continuar' : 'Entendido'),
+          ),
+        ],
+      ),
+    );
+    return confirmado ?? false;
+  }
+
   Future<void> _generarGuia() async {
     if (!_formKeyGuia.currentState!.validate()) return;
+
+    // Antes de aceptar/generar, avisarle al vendedor cómo se va a resolver
+    // el pago — Crédito y Prepago no tienen NINGUNA pantalla de cobro en el
+    // resto del flujo (el cargo/descuento pasa "en silencio" del lado del
+    // servidor, ver GenerarGuiaCommandHandler), así que sin este paso no
+    // había forma de saber, antes de intentarlo, si el saldo alcanzaba. Sin
+    // cliente seleccionado (_clienteSeleccionado null) ya no existe una
+    // "venta de mostrador" silenciosa — ver _checkoutInvitado, que deja
+    // seleccionado un cliente PagoInmediato recién creado y así el resto de
+    // este método cobra exactamente igual que con cualquier otro cliente
+    // (por eso ahí no hace falta este diálogo de confirmación aparte: la
+    // pantalla de captura de tarjeta que se acaba de completar ya es la
+    // confirmación). Para Agente el cliente se resuelve del lado del
+    // servidor a partir del JWT, así que aquí no tenemos su saldo para
+    // mostrar nada.
+    final esCheckoutInvitado = !_esAgente && _clienteSeleccionado == null;
+    if (esCheckoutInvitado) {
+      final listo = await _checkoutInvitado();
+      if (!listo || !mounted) return;
+    } else if (!_esAgente && _clienteSeleccionado != null) {
+      final continuar = await _confirmarPagoAntesDeGenerar(_clienteSeleccionado!);
+      if (!continuar) return;
+    }
 
     setState(() {
       _cargandoAccion = true;
       _mensajeError = null;
     });
     try {
+      var cotizacion = _cotizacion!;
+      if (cotizacion.estado != EstadoCotizacion.aceptada) {
+        final clienteFinalId = _esAgente ? null : _clienteSeleccionado?.id;
+        cotizacion = await ref.read(cotizacionesServiceProvider).aceptar(cotizacion.id, clienteFinalId);
+        if (mounted) setState(() => _cotizacion = cotizacion);
+      }
+
       final guia = await ref.read(guiasServiceProvider).generar(
             GenerarGuiaRequest(
-              cotizacionId: _cotizacion!.id,
+              cotizacionId: cotizacion.id,
               remitenteNombre: _remitenteNombreController.text.trim(),
               remitenteDireccion: _remitenteDireccionController.text.trim(),
               remitenteTelefono: _remitenteTelefonoController.text.trim().isEmpty
@@ -601,12 +797,16 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
               valorDeclarado: _valorDeclaradoController.text.trim().isEmpty
                   ? null
                   : double.tryParse(_valorDeclaradoController.text.trim().replaceAll(',', '.')),
+              solicitarRecoleccion: _solicitarRecoleccion,
             ),
           );
       setState(() {
         _guiaGenerada = guia;
         _paso = _PasoCotizador.confirmada;
       });
+      if (esCheckoutInvitado && mounted) {
+        await _preguntarSiGuardarTarjeta(_clienteSeleccionado!);
+      }
     } on ApiException catch (e) {
       setState(() => _mensajeError = e.mensaje);
     } finally {
@@ -621,6 +821,8 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
       _guiaGenerada = null;
       _clienteSeleccionado = null;
       _opciones = [];
+      _opcionElegida = null;
+      _solicitarRecoleccion = false;
       _mensajeError = null;
     });
     _origenController.clear();
@@ -668,7 +870,6 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
             switch (_paso) {
               _PasoCotizador.formulario => _construirFormularioCotizacion(),
               _PasoCotizador.opciones => _construirOpciones(),
-              _PasoCotizador.cotizada => _construirCotizacionMostrada(),
               _PasoCotizador.formularioGuia => _construirFormularioGuia(),
               _PasoCotizador.confirmada => _construirConfirmacion(),
             },
@@ -806,37 +1007,71 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
     );
   }
 
-  /// Ícono y color por paquetería REAL (Estafeta/FedEx/DHL/...), para que la
-  /// tarjeta de cada opción se sienta ligada a la paquetería que de verdad
-  /// hará el envío y no al proveedor intermediario (Manuable/Ventromoda),
-  /// que nunca se muestra tal cual. Mientras no tengamos logos reales, esto
-  /// da una identidad visual consistente por paquetería. Cuando no hay
-  /// paquetería real (proveedores sin integración propia, StubCarrierAdapter)
-  /// cae en el ícono genérico.
-  (IconData, Color) _iconoPaqueteria(String? paqueteria) {
+  /// Insignia visual por paquetería REAL (Estafeta/FedEx/DHL/...): color de
+  /// marca + 2-3 letras identificativas, en vez de un logo real (protegido
+  /// por marca registrada, no podemos reproducirlo) o de un ícono genérico
+  /// igual para todas (que no ayudaba a distinguir una paquetería de otra
+  /// de un vistazo — a petición explícita, 2026-09-03). Cuando no hay
+  /// paquetería real (proveedores sin integración propia,
+  /// StubCarrierAdapter) cae en el ícono de camioncito genérico de siempre,
+  /// sin iniciales (no hay ninguna paquetería concreta que identificar).
+  (String? iniciales, Color color) _insigniaPaqueteria(String? paqueteria) {
     switch (paqueteria?.toUpperCase()) {
       case 'ESTAFETA':
-        return (Icons.local_shipping, Colors.deepPurple);
+        return ('ES', Colors.deepPurple);
       case 'FEDEX':
-        return (Icons.flight_takeoff, Colors.indigo);
+        return ('FDX', Colors.indigo);
       case 'DHL':
-        return (Icons.public, Colors.amber.shade800);
+        return ('DHL', Colors.amber.shade800);
       case 'UPS':
-        return (Icons.local_shipping, Colors.brown);
+        return ('UPS', Colors.brown);
+      case 'IMILE':
+        return ('iM', Colors.deepOrange);
+      case 'AMPM':
+      case 'AM PM':
+        return ('AM', Colors.teal);
+      case 'PAQUETEXPRESS':
+      case 'PAQUETE EXPRESS':
+        return ('PX', Colors.blue);
+      case 'QUIKEN':
+        return ('QK', Colors.pink);
+      case 'SENDEX':
+        return ('SX', Colors.green.shade700);
       default:
-        return (Icons.local_shipping_outlined, Colors.blueGrey);
+        return (null, Colors.blueGrey);
     }
   }
 
+  /// El servicio llega tal cual lo manda el proveedor (p. ej. "next_day",
+  /// "ground") — se limpia a algo presentable: guiones/guiones bajos como
+  /// espacio y una mayúscula inicial por palabra. Null si el proveedor no
+  /// distingue nivel de servicio.
+  String? _humanizarServicio(String? servicio) {
+    if (servicio == null || servicio.trim().isEmpty) return null;
+    return servicio
+        .replaceAll('_', ' ')
+        .replaceAll('-', ' ')
+        .split(' ')
+        .where((palabra) => palabra.isNotEmpty)
+        .map((palabra) => palabra[0].toUpperCase() + palabra.substring(1).toLowerCase())
+        .join(' ');
+  }
+
   Widget _tarjetaOpcion(OpcionCotizacionDto opcion) {
-    final (icono, color) = _iconoPaqueteria(opcion.paqueteriaReal);
+    final (iniciales, color) = _insigniaPaqueteria(opcion.paqueteriaReal);
     // proveedorNombre es el proveedor intermediario (Manuable/Ventromoda) y
     // no debe mostrarse tal cual: cuando el backend pudo determinar la
     // paquetería real (ver OpcionCotizacionDto.paqueteriaReal), se muestra
     // esa en su lugar — solo cae de vuelta a proveedorNombre para
     // proveedores sin paquetería real detrás (el servidor de prueba/Stub).
     final nombreMostrado = opcion.paqueteriaReal ?? opcion.proveedorNombre;
-    final procesandoEstaOpcion = _cuentaIdProcesando == opcion.cuentaId;
+    // El servicio (p. ej. "Terrestre" vs. "Día siguiente") es, junto con la
+    // paquetería y el precio, lo que de verdad distingue una opción de otra
+    // cuando la misma paquetería aparece más de una vez (igual que en el
+    // panel propio de Manuable, que muestra logo + servicio por tarjeta) —
+    // se muestra como su propia línea, no oculto dentro del nombre.
+    final servicioMostrado = _humanizarServicio(opcion.servicio);
+    final procesandoEstaOpcion = _claveOpcionProcesando == _claveOpcion(opcion);
     // Corrección: esto antes era un ListTile (leading/title/subtitle/trailing)
     // — Material le impone una altura fija según si el tile es de una o dos
     // líneas, y esa altura fija se quedó corta al agregarle el ícono de la
@@ -846,6 +1081,7 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
     // Padding no tiene esa altura impuesta: crece según lo que su contenido
     // necesite, así que no puede haber overflow por falta de espacio vertical.
     return Card(
+      key: ValueKey(_claveOpcion(opcion)),
       elevation: 0,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(10),
@@ -858,9 +1094,14 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
           children: [
             CircleAvatar(
               radius: 20,
-              backgroundColor: color.withOpacity(0.15),
-              foregroundColor: color,
-              child: Icon(icono),
+              backgroundColor: color,
+              foregroundColor: Colors.white,
+              child: iniciales != null
+                  ? Text(
+                      iniciales,
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, letterSpacing: 0.2),
+                    )
+                  : const Icon(Icons.local_shipping_outlined),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -869,6 +1110,37 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(nombreMostrado, style: const TextStyle(fontWeight: FontWeight.w600)),
+                  if (servicioMostrado != null) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      servicioMostrado,
+                      style: Theme.of(context)
+                          .textTheme
+                          .bodySmall
+                          ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant, fontWeight: FontWeight.w500),
+                    ),
+                  ],
+                  // Tiempo de entrega estimado (p. ej. "2-3 días hábiles") —
+                  // igual que el servicio, es dato de decisión (no solo de
+                  // precio) que el panel de Manuable también muestra por
+                  // opción. Puramente informativo, no se persiste.
+                  if (opcion.tiempoEntrega != null && opcion.tiempoEntrega!.trim().isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.schedule, size: 13, color: Theme.of(context).colorScheme.onSurfaceVariant),
+                        const SizedBox(width: 3),
+                        Flexible(
+                          child: Text(
+                            opcion.tiempoEntrega!,
+                            style: Theme.of(context).textTheme.bodySmall,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                   const SizedBox(height: 2),
                   Text(
                     procesandoEstaOpcion ? 'Procesando…' : opcion.cuentaAlias,
@@ -911,55 +1183,6 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
     );
   }
 
-  Widget _construirCotizacionMostrada() {
-    final cotizacion = _cotizacion!;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text('Cotización', style: Theme.of(context).textTheme.titleLarge),
-            const SizedBox(height: 16),
-            _filaDato('De', cotizacion.origen),
-            _filaDato('A', cotizacion.destino),
-            _filaDato('Peso', '${cotizacion.pesoKg} kg'),
-            const Divider(height: 32),
-            _filaDato('Precio', _formatoMoneda.format(cotizacion.precioCotizado), destacado: true),
-            if (cotizacion.costoEstimado != null)
-              _filaDato('Costo estimado con el proveedor', _formatoMoneda.format(cotizacion.costoEstimado!)),
-            _filaDato('Válida hasta', _formatoFecha.format(cotizacion.fechaExpiracion.toLocal())),
-            const SizedBox(height: 20),
-            Text(
-              'Esta cotización no genera ningún compromiso. Solo si al cliente le gusta, acéptala para generar la guía real.',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: _cargandoAccion ? null : _rechazarCotizacion,
-                    child: const Text('Rechazar'),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: FilledButton(
-                    onPressed: _cargandoAccion ? null : _aceptarSegunRol,
-                    child: _cargandoAccion
-                        ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2))
-                        : const Text('Aceptar'),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   Widget _construirFormularioGuia() {
     return Card(
       child: Padding(
@@ -969,8 +1192,123 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text('Datos para generar la guía', style: Theme.of(context).textTheme.titleLarge),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text('Datos para generar la guía', style: Theme.of(context).textTheme.titleLarge),
+                  ),
+                  TextButton(
+                    onPressed: _cargandoAccion ? null : _rechazarCotizacion,
+                    child: const Text('Cancelar'),
+                  ),
+                ],
+              ),
+              Text(
+                '${_formatoMoneda.format(_cotizacion!.precioCotizado)} · válida hasta '
+                '${_formatoFecha.format(_cotizacion!.fechaExpiracion.toLocal())}',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              if (_opcionElegida?.paqueteriaReal != null) ...[
+                const SizedBox(height: 2),
+                Text(
+                  [
+                    _opcionElegida!.paqueteriaReal!,
+                    if (_humanizarServicio(_opcionElegida!.servicio) != null) _humanizarServicio(_opcionElegida!.servicio)!,
+                  ].join(' · '),
+                  style: Theme.of(context)
+                      .textTheme
+                      .bodySmall
+                      ?.copyWith(color: Theme.of(context).colorScheme.primary, fontWeight: FontWeight.w600),
+                ),
+              ],
               const SizedBox(height: 16),
+              if (!_esAgente) ...[
+                Text('Cliente', style: Theme.of(context).textTheme.titleSmall),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: DropdownButtonFormField<ClienteFinalDto?>(
+                        initialValue: _clienteSeleccionado,
+                        isExpanded: true,
+                        decoration: const InputDecoration(labelText: 'Cliente (opcional)'),
+                        items: [
+                          const DropdownMenuItem<ClienteFinalDto?>(
+                            value: null,
+                            child: Text('Sin cliente (cobro directo con tarjeta)'),
+                          ),
+                          ..._clientes.map(
+                            (c) => DropdownMenuItem(value: c, child: Text(c.razonSocial, overflow: TextOverflow.ellipsis)),
+                          ),
+                        ],
+                        onChanged: (valor) => setState(() => _clienteSeleccionado = valor),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    IconButton(
+                      tooltip: 'Nuevo cliente',
+                      icon: const Icon(Icons.person_add_alt_1),
+                      onPressed: _abrirDialogoNuevoCliente,
+                    ),
+                    if (_clienteSeleccionado != null) ...[
+                      const SizedBox(width: 4),
+                      IconButton(
+                        tooltip: 'Editar cliente',
+                        icon: const Icon(Icons.edit_outlined),
+                        onPressed: () async {
+                          final cliente = _clienteSeleccionado!;
+                          final actualizado = await showDialog<ClienteFinalDto>(
+                            context: context,
+                            builder: (_) => EditarClienteDialog(cliente: cliente),
+                          );
+                          if (actualizado == null || !mounted) return;
+                          // El resultado del diálogo no trae saldo (ver
+                          // ActualizarClienteCommand) — se vuelve a consultar
+                          // para no perder saldoActual/saldoDisponiblePrepago
+                          // que sí trae ObtenerClienteQuery y que
+                          // _confirmarPagoAntesDeGenerar necesita.
+                          await _refrescarCliente(actualizado.id);
+                        },
+                      ),
+                    ],
+                    // Solo para esquema de pago inmediato (Openpay) — sin
+                    // esto, un cliente sin tarjeta guardada llegaría hasta
+                    // "Generar guía" para enterarse ahí de que le falta (ver
+                    // el aviso más abajo). Siempre visible para ese esquema,
+                    // tenga o no ya una tarjeta guardada (ver README,
+                    // requisito confirmado con el cliente).
+                    if (_clienteSeleccionado?.tipoPago == TipoPagoCliente.pagoInmediato) ...[
+                      const SizedBox(width: 4),
+                      IconButton(
+                        tooltip: 'Tarjeta guardada',
+                        icon: Icon(
+                          _clienteSeleccionado!.tieneTarjetaGuardada
+                              ? Icons.credit_card
+                              : Icons.credit_card_off_outlined,
+                        ),
+                        onPressed: () async {
+                          final cliente = _clienteSeleccionado!;
+                          await Navigator.of(context).push(
+                            MaterialPageRoute(builder: (_) => GestionarMetodoPagoPage(cliente: cliente)),
+                          );
+                          await _refrescarCliente(cliente.id);
+                        },
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 20),
+              ],
+              if (_opcionElegida?.soportaRecoleccion == true) ...[
+                CheckboxListTile(
+                  value: _solicitarRecoleccion,
+                  onChanged: (valor) => setState(() => _solicitarRecoleccion = valor ?? false),
+                  controlAffinity: ListTileControlAffinity.leading,
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Solicitar recolección a domicilio'),
+                ),
+                const SizedBox(height: 12),
+              ],
               Text('Remitente', style: Theme.of(context).textTheme.titleSmall),
               const SizedBox(height: 8),
               TextFormField(
@@ -1173,8 +1511,42 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
     );
   }
 
+  /// Transportistas reales confirmados (2026-09-06) que NO aceptan
+  /// cancelaciones ni reembolsan el costo de un envío ya generado ante
+  /// ellos — espejo, del lado de Flutter, de la misma lista en
+  /// CancelarGuiaCommandHandler (ver backend). Se muestra aquí, en la
+  /// pantalla de confirmación, para que quien genera la guía lo sepa DE
+  /// ENTRADA — "sobre aviso no hay engaño" — en vez de enterarse hasta que
+  /// intenta cancelar.
+  ///
+  /// Corrección (2026-09-06, segunda parte): esto comparaba por
+  /// proveedorCodigo (el intermediario) — eso se le escapa a Manuable: si
+  /// Manuable enruta un envío por Estafeta, proveedorCodigo es "MANUABLE",
+  /// no "VENTROMODA", y el aviso nunca aparecía aunque el transportista real
+  /// siga siendo el mismo que no reembolsa. Ahora se compara por el
+  /// TRANSPORTISTA REAL (paqueteriaReal cuando Manuable lo reporta, o el
+  /// mapeo de abajo para un proveedor de una sola paquetería como
+  /// Ventromoda), sin importar el intermediario.
+  static const _transportistasSinReembolsoAlCancelar = {'ESTAFETA'};
+
+  /// Proveedores de una sola paquetería cuyo transportista real no viene en
+  /// [OpcionCotizacionDto.paqueteriaReal] porque ya se sabe de antemano por
+  /// el proveedor mismo (ver el comentario de ese campo en el modelo).
+  static const _transportistaPorProveedorDirecto = {'VENTROMODA': 'Estafeta'};
+
+  String? _resolverTransportistaReal(OpcionCotizacionDto? opcion) {
+    if (opcion == null) return null;
+    if (opcion.paqueteriaReal != null && opcion.paqueteriaReal!.isNotEmpty) return opcion.paqueteriaReal;
+    return _transportistaPorProveedorDirecto[opcion.proveedorCodigo.toUpperCase()];
+  }
+
   Widget _construirConfirmacion() {
     final guia = _guiaGenerada!;
+    final transportistaReal = _resolverTransportistaReal(_opcionElegida);
+    final proveedorSinReembolso = transportistaReal != null &&
+        _transportistasSinReembolsoAlCancelar.contains(transportistaReal.toUpperCase());
+    final nombrePaqueteria = transportistaReal ?? _opcionElegida?.proveedorNombre;
+
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(24),
@@ -1183,6 +1555,33 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
             Icon(Icons.check_circle, color: Colors.green.shade600, size: 56),
             const SizedBox(height: 12),
             Text('¡Guía generada!', style: Theme.of(context).textTheme.titleLarge),
+            if (proveedorSinReembolso) ...[
+              const SizedBox(height: 16),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.amber.shade50,
+                  border: Border.all(color: Colors.amber.shade700),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(Icons.warning_amber_rounded, color: Colors.amber.shade900),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Aviso: ${nombrePaqueteria ?? 'esta paquetería'} no acepta cancelaciones ni '
+                        'reembolsa envíos ya generados. Si el cliente cancela, ese costo no se '
+                        'recupera del proveedor.',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Colors.amber.shade900),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 16),
             _filaDato('Número de guía', guia.numeroGuia ?? '—', destacado: true),
             _filaDato('Estado', guia.estado.etiqueta),

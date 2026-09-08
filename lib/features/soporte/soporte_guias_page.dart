@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 
 import '../../core/network/api_exception.dart';
 import '../../core/widgets/error_banner.dart';
+import '../../models/cliente_final.dart';
 import '../../models/cotizacion.dart';
 import '../../models/guia.dart';
 import '../../services/cotizaciones_service.dart';
@@ -194,38 +195,80 @@ class _BuscarGuiasTabState extends ConsumerState<_BuscarGuiasTab> {
 
   Future<void> _solicitarCancelacion(GuiaDto guia) async {
     final motivoController = TextEditingController();
+    var reembolsarCliente = false;
+    var proveedorNuncaCumplio = false;
+
     final confirmar = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Solicitar cancelación'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Guía ${guia.numeroGuia ?? guia.id.substring(0, 8)} (${guia.origen} → ${guia.destino}).'),
-            const SizedBox(height: 12),
-            const Text(
-              'Importante: esto solo marca la guía como cancelada en el sistema. '
-              'No cancela el envío ante la paquetería real — si ya se generó '
-              'ante el proveedor, hay que cancelarla también desde su portal.',
-              style: TextStyle(fontSize: 12),
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: const Text('Solicitar cancelación'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Guía ${guia.numeroGuia ?? guia.id.substring(0, 8)} (${guia.origen} → ${guia.destino}).'),
+                const SizedBox(height: 12),
+                const Text(
+                  'Importante: esto solo marca la guía como cancelada en el sistema. '
+                  'No cancela el envío ante la paquetería real — si ya se generó '
+                  'ante el proveedor, hay que cancelarla también desde su portal.',
+                  style: TextStyle(fontSize: 12),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: motivoController,
+                  decoration: const InputDecoration(labelText: 'Motivo (opcional)'),
+                  maxLength: 300,
+                ),
+                const SizedBox(height: 4),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  value: reembolsarCliente,
+                  onChanged: (valor) => setDialogState(() => reembolsarCliente = valor ?? false),
+                  title: const Text('Reembolsar al cliente'),
+                  subtitle: Text(
+                    guia.precioVenta > 0
+                        ? '${_formatoMoneda.format(guia.precioVenta)} — ${_textoDestinoReembolso(guia.tipoPago)}'
+                        : _textoDestinoReembolso(guia.tipoPago),
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                ),
+                if (reembolsarCliente && guia.tipoPago == TipoPagoCliente.pagoInmediato)
+                  const Padding(
+                    padding: EdgeInsets.only(left: 12, bottom: 4),
+                    child: Text(
+                      'El reembolso en Openpay es al mejor esfuerzo: si falla, la guía '
+                      'se cancela de todas formas y hay que reembolsar manualmente.',
+                      style: TextStyle(fontSize: 11, fontStyle: FontStyle.italic),
+                    ),
+                  ),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  value: proveedorNuncaCumplio,
+                  onChanged: (valor) => setDialogState(() => proveedorNuncaCumplio = valor ?? false),
+                  title: const Text('El proveedor nunca cumplió'),
+                  subtitle: const Text(
+                    'Marcar si la cancelación es porque la paquetería no entregó/recolectó, '
+                    'no porque el cliente se arrepintió.',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: motivoController,
-              decoration: const InputDecoration(labelText: 'Motivo (opcional)'),
-              maxLength: 300,
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('No cancelar')),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              style: FilledButton.styleFrom(backgroundColor: Theme.of(context).colorScheme.error),
+              child: const Text('Sí, cancelar guía'),
             ),
           ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('No cancelar')),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            style: FilledButton.styleFrom(backgroundColor: Theme.of(context).colorScheme.error),
-            child: const Text('Sí, cancelar guía'),
-          ),
-        ],
       ),
     );
 
@@ -233,9 +276,16 @@ class _BuscarGuiasTabState extends ConsumerState<_BuscarGuiasTab> {
 
     setState(() => _procesando.add(guia.id));
     try {
-      await ref.read(guiasServiceProvider).cancelar(guia.id, motivo: motivoController.text.trim());
+      await ref.read(guiasServiceProvider).cancelar(
+            guia.id,
+            motivo: motivoController.text.trim(),
+            reembolsarCliente: reembolsarCliente,
+            proveedorNuncaCumplio: proveedorNuncaCumplio,
+          );
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Guía cancelada.')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(reembolsarCliente ? 'Guía cancelada y reembolso solicitado.' : 'Guía cancelada.')),
+        );
       }
       await _buscar();
     } on ApiException catch (e) {
@@ -243,6 +293,44 @@ class _BuscarGuiasTabState extends ConsumerState<_BuscarGuiasTab> {
     } finally {
       if (mounted) setState(() => _procesando.remove(guia.id));
     }
+  }
+
+  String _textoDestinoReembolso(TipoPagoCliente tipoPago) => switch (tipoPago) {
+        TipoPagoCliente.credito => 'se abonará a su cuenta corriente.',
+        TipoPagoCliente.prepago => 'se regresará a su saldo prepago.',
+        TipoPagoCliente.pagoInmediato => 'se reembolsará el cargo en Openpay.',
+      };
+
+  /// Aviso cuando el vendedor ya pidió la cancelación desde "Mis guías" (ver
+  /// GuiasController.SolicitarCancelacion) — para que Soporte no tenga que
+  /// adivinar revisando el historial completo de eventos de la guía.
+  List<Widget> _avisoSolicitudCancelacion(BuildContext context, GuiaDto guia, ColorScheme esquema) {
+    final solicitudes = guia.eventosRastreo.where((e) => e.fuente == 'SolicitudCancelacion');
+    if (solicitudes.isEmpty) return const [];
+
+    return [
+      const SizedBox(height: 6),
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        decoration: BoxDecoration(
+          color: esquema.errorContainer.withOpacity(0.5),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(Icons.flag_outlined, size: 16, color: esquema.error),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                solicitudes.last.descripcion,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(color: esquema.onErrorContainer),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ];
   }
 
   Color _colorEstado(EstadoGuia estado, ColorScheme esquema) => switch (estado) {
@@ -370,6 +458,7 @@ class _BuscarGuiasTabState extends ConsumerState<_BuscarGuiasTab> {
               '${_formatoFecha.format(guia.fechaGeneracion)} · ${_formatoMoneda.format(guia.precioVenta)}',
               style: Theme.of(context).textTheme.bodySmall,
             ),
+            if (guia.estado != EstadoGuia.cancelada) ..._avisoSolicitudCancelacion(context, guia, esquema),
             const SizedBox(height: 12),
             Wrap(
               spacing: 8,

@@ -62,6 +62,8 @@ class CrearCotizacionRequest {
     required this.altoCm,
     this.usuarioAgrupadorId,
     this.esMostrador = false,
+    this.paqueteriaSeleccionada,
+    this.servicioSeleccionado,
   });
 
   final String vendedorId;
@@ -76,6 +78,19 @@ class CrearCotizacionRequest {
   final String? usuarioAgrupadorId;
   final bool esMostrador;
 
+  /// Para un agregador multi-paquetería (Manuable): la paquetería puntual
+  /// (OpcionCotizacionDto.paqueteriaReal) que el vendedor eligió entre las
+  /// varias que esa cuenta ofreció en cotizarOpciones — el backend la guarda
+  /// para pedir esa misma al generar la guía real. Null para proveedores de
+  /// una sola paquetería, que lo ignoran.
+  final String? paqueteriaSeleccionada;
+
+  /// Junto con [paqueteriaSeleccionada]: el nivel de servicio puntual
+  /// (OpcionCotizacionDto.servicio) que el vendedor eligió — una misma
+  /// paquetería puede tener varios servicios con distinto precio. Null si
+  /// el proveedor no distingue nivel de servicio.
+  final String? servicioSeleccionado;
+
   Map<String, dynamic> toJson() => {
         'vendedorId': vendedorId,
         'proveedorId': proveedorId,
@@ -88,6 +103,8 @@ class CrearCotizacionRequest {
         'altoCm': altoCm,
         if (usuarioAgrupadorId != null) 'usuarioAgrupadorId': usuarioAgrupadorId,
         'esMostrador': esMostrador,
+        if (paqueteriaSeleccionada != null) 'paqueteriaSeleccionada': paqueteriaSeleccionada,
+        if (servicioSeleccionado != null) 'servicioSeleccionado': servicioSeleccionado,
       };
 }
 

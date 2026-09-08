@@ -12,6 +12,9 @@ class OpcionCotizacionDto {
     required this.precio,
     required this.costoEstimado,
     this.paqueteriaReal,
+    this.soportaRecoleccion = false,
+    this.servicio,
+    this.tiempoEntrega,
   });
 
   final String proveedorId;
@@ -34,6 +37,25 @@ class OpcionCotizacionDto {
   /// tal cual en la UI: cuando paqueteriaReal viene, se usa en su lugar.
   final String? paqueteriaReal;
 
+  /// Si el proveedor de esta opción tiene prendida la bandera de negocio
+  /// "solicitar recolección a domicilio" (ver ProveedorDto.soportaRecoleccion
+  /// / Proveedor.SoportaRecoleccion en el backend) — solo si esto es true la
+  /// pantalla de captura de guía debe ofrecer el checkbox de recolección.
+  final bool soportaRecoleccion;
+
+  /// Nivel de servicio dentro de la paquetería (p. ej. "Terrestre", "Día
+  /// siguiente"), cuando el backend pudo determinarlo — junto con
+  /// [paqueteriaReal] y [precio] es lo que distingue una tarjeta de otra
+  /// cuando la misma paquetería ofrece más de un servicio (igual que se ve
+  /// en el panel propio de Manuable). Null cuando el proveedor no distingue
+  /// nivel de servicio.
+  final String? servicio;
+
+  /// Tiempo de entrega estimado tal cual lo regresa el proveedor (p. ej.
+  /// "2-3 días hábiles") — puramente informativo para comparar al elegir.
+  /// Null cuando el proveedor no lo expone.
+  final String? tiempoEntrega;
+
   factory OpcionCotizacionDto.fromJson(Map<String, dynamic> json) => OpcionCotizacionDto(
         proveedorId: json['proveedorId'] as String,
         proveedorNombre: json['proveedorNombre'] as String,
@@ -43,5 +65,8 @@ class OpcionCotizacionDto {
         precio: (json['precio'] as num).toDouble(),
         costoEstimado: (json['costoEstimado'] as num?)?.toDouble(),
         paqueteriaReal: json['paqueteriaReal'] as String?,
+        soportaRecoleccion: json['soportaRecoleccion'] as bool? ?? false,
+        servicio: json['servicio'] as String?,
+        tiempoEntrega: json['tiempoEntrega'] as String?,
       );
 }

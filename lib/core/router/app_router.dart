@@ -17,6 +17,7 @@ import '../../features/admin_delegado/cobranza_page.dart';
 import '../../features/admin_delegado/ingresos_page.dart';
 import '../../features/admin_delegado/proveedores_gasto_page.dart';
 import '../../features/auth/login_page.dart';
+import '../../features/clientes/clientes_page.dart';
 import '../../features/auth/splash_page.dart';
 import '../../features/cotizaciones/mis_cotizaciones_page.dart';
 import '../../features/cotizador/cotizador_page.dart';
@@ -181,6 +182,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/guias', builder: (context, state) => const MisGuiasPage()),
           GoRoute(path: '/soporte/guias', builder: (context, state) => const SoporteGuiasPage()),
           GoRoute(path: '/equipo', builder: (context, state) => const MiEquipoPage()),
+          GoRoute(path: '/clientes', builder: (context, state) => const ClientesPage()),
           GoRoute(path: '/perfil', builder: (context, state) => const PerfilPage()),
           GoRoute(path: '/vendedor/dashboard', builder: (context, state) => const VendedorDashboardPage()),
           GoRoute(path: '/mi-dashboard', builder: (context, state) => const MiDashboardPage()),

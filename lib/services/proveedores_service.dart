@@ -150,6 +150,15 @@ class ProveedoresService {
     }
   }
 
+  /// Ver Proveedor.SoportaRecoleccion en el backend.
+  Future<void> establecerSoportaRecoleccion(String id, bool soporta) async {
+    try {
+      await _dio.post<void>('/proveedores/$id/soporta-recoleccion', data: {'soporta': soporta});
+    } on DioException catch (e) {
+      throw mapearErrorDio(e);
+    }
+  }
+
   Future<CuentaDto> actualizarCuenta(String proveedorId, String cuentaId, ActualizarCuentaRequest request) async {
     try {
       final respuesta = await _dio.put<Map<String, dynamic>>(

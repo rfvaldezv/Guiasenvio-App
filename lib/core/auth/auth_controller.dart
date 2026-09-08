@@ -36,6 +36,7 @@ class AuthController extends AsyncNotifier<SesionUsuario?> {
       rol: rolUsuarioFromJson(datos['rol']!),
       usuarioAgrupadorId: datos['usuarioAgrupadorId'],
       permisosAdministrativos: _decodificarPermisos(datos['permisosAdministrativos']),
+      puedeRegistrarUsuarios: datos['puedeRegistrarUsuarios'] != null,
     );
   }
 
@@ -59,6 +60,7 @@ class AuthController extends AsyncNotifier<SesionUsuario?> {
             rol: respuesta.rol,
             usuarioAgrupadorId: respuesta.usuarioAgrupadorId,
             permisosAdministrativos: respuesta.permisosAdministrativos.map((p) => p.toJson()).toList(),
+            puedeRegistrarUsuarios: respuesta.puedeRegistrarUsuarios,
           );
       return SesionUsuario(
         usuarioId: respuesta.usuarioId,
@@ -66,6 +68,7 @@ class AuthController extends AsyncNotifier<SesionUsuario?> {
         rol: rolUsuarioFromJson(respuesta.rol),
         usuarioAgrupadorId: respuesta.usuarioAgrupadorId,
         permisosAdministrativos: respuesta.permisosAdministrativos,
+        puedeRegistrarUsuarios: respuesta.puedeRegistrarUsuarios,
       );
     });
   }
@@ -92,6 +95,7 @@ class AuthController extends AsyncNotifier<SesionUsuario?> {
       rol: actual.rol,
       usuarioAgrupadorId: actual.usuarioAgrupadorId,
       permisosAdministrativos: actual.permisosAdministrativos,
+      puedeRegistrarUsuarios: actual.puedeRegistrarUsuarios,
     ));
   }
 

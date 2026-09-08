@@ -49,7 +49,11 @@ class _AltaUsuarioDialogState extends ConsumerState<AltaUsuarioDialog> {
   TipoPersona _tipoPersona = TipoPersona.fisica;
   String? _agrupadorId;
   bool _esCorporativo = false;
+  bool _puedeRegistrarUsuarios = false;
   final Set<PermisoAdministrativo> _permisosAdministrativos = {};
+  String? _referidoPorVendedorId;
+  TipoBonoReferido _tipoBonoReferido = TipoBonoReferido.unico;
+  final _montoBonoReferidoController = TextEditingController();
   bool _passwordVisible = false;
   bool _registrando = false;
   String? _mensajeError;
@@ -61,6 +65,7 @@ class _AltaUsuarioDialogState extends ConsumerState<AltaUsuarioDialog> {
     _passwordController.dispose();
     _telefonoController.dispose();
     _rfcController.dispose();
+    _montoBonoReferidoController.dispose();
     super.dispose();
   }
 
@@ -84,6 +89,12 @@ class _AltaUsuarioDialogState extends ConsumerState<AltaUsuarioDialog> {
           rfc: _rfcController.text.trim().isEmpty ? null : _rfcController.text.trim(),
           usuarioAgrupadorId: (_rol == RolUsuario.vendedor || _rol == RolUsuario.agente) ? _agrupadorId : null,
           esCorporativo: _rol == RolUsuario.vendedor && _esCorporativo,
+          puedeRegistrarUsuarios: _rol == RolUsuario.vendedor && _puedeRegistrarUsuarios,
+          referidoPorVendedorId: _rol == RolUsuario.vendedor ? _referidoPorVendedorId : null,
+          tipoBonoReferido: (_rol == RolUsuario.vendedor && _referidoPorVendedorId != null) ? _tipoBonoReferido : null,
+          montoBonoReferido: (_rol == RolUsuario.vendedor && _referidoPorVendedorId != null)
+              ? double.tryParse(_montoBonoReferidoController.text.trim())
+              : null,
         ),
       );
 
@@ -169,6 +180,60 @@ class _AltaUsuarioDialogState extends ConsumerState<AltaUsuarioDialog> {
                     title: const Text('Es corporativo / pool'),
                     subtitle: const Text('Aparece con su propia sección en "Vendedores" aunque todavía no tenga miembros.'),
                   ),
+                  CheckboxListTile(
+                    value: _puedeRegistrarUsuarios,
+                    onChanged: (valor) => setState(() => _puedeRegistrarUsuarios = valor ?? false),
+                    controlAffinity: ListTileControlAffinity.leading,
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    title: const Text('Puede dar de alta usuarios'),
+                    subtitle: const Text('Permite que este vendedor registre usuarios en "Mi equipo". Por default: no.'),
+                  ),
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<String?>(
+                    initialValue: _referidoPorVendedorId,
+                    decoration: const InputDecoration(labelText: 'Recomendado por (opcional)'),
+                    items: [
+                      const DropdownMenuItem<String?>(value: null, child: Text('Nadie lo recomendó')),
+                      for (final v in widget.vendedores)
+                        DropdownMenuItem<String?>(value: v.id, child: Text(v.nombre)),
+                    ],
+                    onChanged: (valor) => setState(() => _referidoPorVendedorId = valor),
+                  ),
+                  if (_referidoPorVendedorId != null) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      'La recomendación queda pendiente de aprobación — solo cuando un Administrador la '
+                      'apruebe empieza a generar bono para quien lo recomendó.',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 8),
+                    DropdownButtonFormField<TipoBonoReferido>(
+                      initialValue: _tipoBonoReferido,
+                      decoration: const InputDecoration(labelText: 'Esquema del bono'),
+                      items: TipoBonoReferido.values.map((t) => DropdownMenuItem(value: t, child: Text(t.etiqueta))).toList(),
+                      onChanged: (valor) => setState(() => _tipoBonoReferido = valor ?? _tipoBonoReferido),
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: _montoBonoReferidoController,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      decoration: InputDecoration(
+                        labelText: _tipoBonoReferido == TipoBonoReferido.porcentaje
+                            ? 'Porcentaje del bono (%)'
+                            : 'Monto del bono (\$)',
+                      ),
+                      validator: (v) {
+                        if (_referidoPorVendedorId == null) return null;
+                        final monto = double.tryParse((v ?? '').trim());
+                        if (monto == null || monto <= 0) return 'Requerido, mayor a 0.';
+                        if (_tipoBonoReferido == TipoBonoReferido.porcentaje && monto > 100) {
+                          return 'No puede ser mayor a 100%.';
+                        }
+                        return null;
+                      },
+                    ),
+                  ],
                   const SizedBox(height: 8),
                 ],
                 if (_rol == RolUsuario.administrativo) ...[

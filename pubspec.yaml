@@ -51,7 +51,23 @@ dependencies:
   # el cliente, 2026-08-31, después de que corrió `flutter pub get` en
   # Windows). `flutter_inappwebview` cubre las 5 plataformas de este
   # proyecto con una sola API.
-  flutter_inappwebview: ^6.1.5
+  #
+  # Corrección (2026-09-05): subido de 6.1.5 a 6.2.0-beta.3 — confirmado en
+  # el changelog oficial del paquete que `addJavaScriptHandler` (el
+  # mecanismo que usa TarjetaOpenpayWebView para recibir de vuelta el token
+  # de Openpay) **no estaba implementado en la plataforma Web sino hasta
+  # 6.2.0-beta.3**. En 6.1.5, al intentar mandar el mensaje desde el HTML
+  # (window.flutter_inappwebview.callHandler) en Flutter Web, no llegaba
+  # nunca a Dart (nunca se vio el debugPrint de diagnóstico que se agregó en
+  # _alRecibirMensaje) y en su lugar tronaba con un error de
+  # MutationObserver interno del propio paquete — la pantalla se quedaba en
+  # "Guardando..." para siempre. Es una versión beta (no hay una 6.2.0
+  # estable todavía), así que queda fijada exacta (sin ^) en vez de con
+  # rango — evita que `flutter pub get` la cambie sola por otra prerelease.
+  # Si en el futuro sale una 6.2.x estable, vale la pena migrar a esa en
+  # cuanto se confirme que ya no rompe nada de Android/iOS/Windows/macOS
+  # (probarlas las 5 plataformas de nuevo, no solo Web).
+  flutter_inappwebview: 6.2.0-beta.3
 
   # share_plus: comparte/guarda el estado de cuenta descargado (CSV o PDF,
   # ver pagos_service.dart) usando el diálogo nativo de compartir de cada

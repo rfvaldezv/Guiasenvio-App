@@ -30,6 +30,7 @@ class GenerarGuiaRequest {
     this.destinatarioEmail,
     this.contenido,
     this.valorDeclarado,
+    this.solicitarRecoleccion = false,
   });
 
   final String cotizacionId;
@@ -68,6 +69,11 @@ class GenerarGuiaRequest {
   /// pero Manuable exige que sea mayor a 0 para generar la guía.
   final double? valorDeclarado;
 
+  /// Pedir recolección a domicilio — solo debe mandarse true cuando la
+  /// opción elegida trae [OpcionCotizacionDto.soportaRecoleccion] en true;
+  /// si no, el backend lo rechaza.
+  final bool solicitarRecoleccion;
+
   Map<String, dynamic> toJson() => {
         'cotizacionId': cotizacionId,
         'remitenteNombre': remitenteNombre,
@@ -90,6 +96,7 @@ class GenerarGuiaRequest {
         if (destinatarioEmail != null) 'destinatarioEmail': destinatarioEmail,
         if (contenido != null) 'contenido': contenido,
         if (valorDeclarado != null) 'valorDeclarado': valorDeclarado,
+        'solicitarRecoleccion': solicitarRecoleccion,
       };
 }
 
@@ -116,6 +123,17 @@ class GuiasService {
         },
       );
       return respuesta.data!.map((e) => GuiaDto.fromJson(e as Map<String, dynamic>)).toList();
+    } on DioException catch (e) {
+      throw mapearErrorDio(e);
+    }
+  }
+
+  /// "Pendientes de facturar" de un vendedor, separadas en los dos pools del
+  /// cierre de mes — ver GuiasController.ListarPoolSinFacturar.
+  Future<PoolFacturacionDto> poolSinFacturar(String vendedorId) async {
+    try {
+      final respuesta = await _dio.get<Map<String, dynamic>>('/guias/por-vendedor/$vendedorId/pool-sin-facturar');
+      return PoolFacturacionDto.fromJson(respuesta.data!);
     } on DioException catch (e) {
       throw mapearErrorDio(e);
     }
@@ -165,10 +183,47 @@ class GuiasService {
   /// "Solicitar cancelación" desde Soporte/Administrador — ver
   /// CancelarGuiaCommand para la advertencia de que esto NO cancela nada del
   /// lado del proveedor real, solo el estado interno de la guía.
-  Future<GuiaDto> cancelar(String id, {String? motivo}) async {
+  ///
+  /// [reembolsarCliente] (default false, igual que el backend): si se manda
+  /// en true, además revierte el cobro al cliente según su esquema de pago
+  /// (abono a cuenta corriente si es Crédito, recarga de saldo si es
+  /// Prepago, o reembolso real vía Openpay si es PagoInmediato — ver
+  /// CancelarGuiaCommandHandler.RevertirCobroSiAplicaAsync). Es best-effort:
+  /// si el reembolso en Openpay falla, la guía igual se cancela.
+  ///
+  /// [proveedorNuncaCumplio] (default false): marca que la cancelación es
+  /// porque el proveedor de paquetería nunca cumplió (no que el cliente se
+  /// arrepintió) — solo afecta el evento de tracking que se registra.
+  Future<GuiaDto> cancelar(
+    String id, {
+    String? motivo,
+    bool reembolsarCliente = false,
+    bool proveedorNuncaCumplio = false,
+  }) async {
     try {
       final respuesta = await _dio.post<Map<String, dynamic>>(
         '/guias/$id/cancelar',
+        data: {
+          if (motivo != null && motivo.isNotEmpty) 'motivo': motivo,
+          'reembolsarCliente': reembolsarCliente,
+          'proveedorNuncaCumplio': proveedorNuncaCumplio,
+        },
+      );
+      return GuiaDto.fromJson(respuesta.data!);
+    } on DioException catch (e) {
+      throw mapearErrorDio(e);
+    }
+  }
+
+  /// "Solicitar cancelación" desde Mis Guías (el vendedor dueño de la
+  /// guía) — a diferencia de [cancelar] (Soporte/Administrador), esto NO
+  /// cancela nada: solo deja un aviso en el historial de la guía para que
+  /// Soporte lo vea y decida (mismo patrón que "Solicitar factura" — ver
+  /// GuiasController.SolicitarCancelacion).
+  Future<GuiaDto> solicitarCancelacion(String id, {String? motivo}) async {
+    try {
+      final respuesta = await _dio.post<Map<String, dynamic>>(
+        '/guias/$id/solicitar-cancelacion',
         data: {if (motivo != null && motivo.isNotEmpty) 'motivo': motivo},
       );
       return GuiaDto.fromJson(respuesta.data!);

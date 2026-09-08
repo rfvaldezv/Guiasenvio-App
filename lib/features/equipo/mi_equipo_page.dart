@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/auth/auth_controller.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/widgets/error_banner.dart';
 import '../../models/usuario.dart';
@@ -101,6 +102,13 @@ class _MiEquipoPageState extends ConsumerState<MiEquipoPage> {
 
   @override
   Widget build(BuildContext context) {
+    // El Drawer ya oculta "Mi equipo" si no tienes el permiso (ver
+    // app_scaffold.dart) — esto es un respaldo por si se llega aquí por otra
+    // vía (p. ej. tecleando la ruta a mano): la Api de todas formas rechaza
+    // el alta (ver RegistrarUsuarioCommandHandler), pero así se explica antes
+    // de que la persona llene el formulario para nada.
+    final puedeRegistrar = ref.watch(authControllerProvider).valueOrNull?.puedeRegistrarUsuarios ?? false;
+
     return SingleChildScrollView(
       padding: const EdgeInsets.all(16),
       child: ConstrainedBox(
@@ -109,6 +117,16 @@ class _MiEquipoPageState extends ConsumerState<MiEquipoPage> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (_mensajeError != null) ErrorBanner(mensaje: _mensajeError!),
+            if (!puedeRegistrar)
+              const Card(
+                child: Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Text(
+                    'Tu cuenta todavía no tiene permiso para dar de alta usuarios. Pide a un administrador que te lo habilite.',
+                  ),
+                ),
+              ),
+            if (puedeRegistrar)
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(16),

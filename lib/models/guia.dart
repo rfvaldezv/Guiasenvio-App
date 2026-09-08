@@ -76,6 +76,10 @@ class GuiaDto {
     required this.fechaEntregaReal,
     required this.eventosRastreo,
     this.facturada = false,
+    this.recoleccionSolicitada = false,
+    this.paqueteriaReal,
+    this.servicioReal,
+    this.facturaEmitidaId,
   });
 
   final String id;
@@ -102,6 +106,29 @@ class GuiaDto {
   /// Si ya forma parte de una factura de consumo no cancelada — ver
   /// GuiaDto.Facturada en el backend (solo "por-vendedor" lo calcula de verdad).
   final bool facturada;
+
+  /// Si el vendedor pidió recolección a domicilio al generarla — ver
+  /// Guia.RecoleccionSolicitada en el backend. Por ahora es solo un registro
+  /// de la intención (ningún proveedor tiene la integración real conectada
+  /// todavía), útil para que Soporte sepa qué guías agendar manualmente.
+  final bool recoleccionSolicitada;
+
+  /// Para un agregador multi-paquetería (Manuable): la paquetería real que
+  /// finalmente atendió este envío (p. ej. "Estafeta", "FedEx") — ver
+  /// Guia.PaqueteriaReal en el backend. Null para proveedores de una sola
+  /// paquetería y para guías generadas antes de este cambio.
+  final String? paqueteriaReal;
+
+  /// Junto con [paqueteriaReal]: el nivel de servicio con el que finalmente
+  /// se generó este envío — ver GuiaDto.ServicioReal en el backend.
+  final String? servicioReal;
+
+  /// Id de la factura ya EMITIDA (timbrada, no solo solicitada) que incluye
+  /// esta guía — ver GuiaDto.FacturaEmitidaId en el backend. Distinto de
+  /// [facturada]: puede haber factura solicitada (facturada = true) todavía
+  /// sin timbrar (facturaEmitidaId = null). Cuando no es null, "Mis guías"
+  /// puede ofrecer descargar el XML/PDF del CFDI directamente aquí.
+  final String? facturaEmitidaId;
 
   factory GuiaDto.fromJson(Map<String, dynamic> json) => GuiaDto(
         id: json['id'] as String,
@@ -130,5 +157,33 @@ class GuiaDto {
             .map((e) => RastreoEventoDto.fromJson(e as Map<String, dynamic>))
             .toList(),
         facturada: json['facturada'] as bool? ?? false,
+        recoleccionSolicitada: json['recoleccionSolicitada'] as bool? ?? false,
+        paqueteriaReal: json['paqueteriaReal'] as String?,
+        servicioReal: json['servicioReal'] as String?,
+        facturaEmitidaId: json['facturaEmitidaId'] as String?,
+      );
+}
+
+/// Guías de un vendedor todavía sin facturar, separadas en los dos pools que
+/// junta el cierre de mes (ver ListarGuiasPoolSinFacturarQuery/
+/// CerrarMesFacturacionCommand en el backend): [sinCliente] es venta de
+/// mostrador (sin cliente real asignado); [conClientePendiente] tiene
+/// cliente real pero nadie pidió su factura a tiempo. El cierre de mes junta
+/// ambos pools en una sola factura al Mostrador del vendedor.
+class PoolFacturacionDto {
+  const PoolFacturacionDto({required this.sinCliente, required this.conClientePendiente});
+
+  final List<GuiaDto> sinCliente;
+  final List<GuiaDto> conClientePendiente;
+
+  int get total => sinCliente.length + conClientePendiente.length;
+
+  factory PoolFacturacionDto.fromJson(Map<String, dynamic> json) => PoolFacturacionDto(
+        sinCliente: (json['sinCliente'] as List<dynamic>? ?? [])
+            .map((e) => GuiaDto.fromJson(e as Map<String, dynamic>))
+            .toList(),
+        conClientePendiente: (json['conClientePendiente'] as List<dynamic>? ?? [])
+            .map((e) => GuiaDto.fromJson(e as Map<String, dynamic>))
+            .toList(),
       );
 }

@@ -7,7 +7,7 @@
 		<key>CFBundleDevelopmentRegion</key>
 		<string>$(DEVELOPMENT_LANGUAGE)</string>
 		<key>CFBundleDisplayName</key>
-		<string>Guias Envio App</string>
+		<string>GuíasEnvío</string>
 		<key>CFBundleExecutable</key>
 		<string>$(EXECUTABLE_NAME)</string>
 		<key>CFBundleIdentifier</key>
@@ -24,6 +24,13 @@
 		<string>????</string>
 		<key>CFBundleVersion</key>
 		<string>$(FLUTTER_BUILD_NUMBER)</string>
+		<!-- La app solo usa el cifrado estándar del sistema operativo (HTTPS/TLS
+		     para hablar con api.guiasenvio.com) — no implementa ni distribuye
+		     cifrado propio, así que aplica la exención estándar de Apple y esta
+		     bandera evita que App Store Connect pregunte por el cumplimiento de
+		     exportación de cifrado en cada build que subas. -->
+		<key>ITSAppUsesNonExemptEncryption</key>
+		<false/>
 		<key>LSRequiresIPhoneOS</key>
 		<true/>
 		<key>UIApplicationSceneManifest</key>

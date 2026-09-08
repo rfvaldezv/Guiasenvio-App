@@ -50,6 +50,10 @@ class RegistrarUsuarioRequest {
     this.rfc,
     this.usuarioAgrupadorId,
     this.esCorporativo = false,
+    this.puedeRegistrarUsuarios = false,
+    this.referidoPorVendedorId,
+    this.tipoBonoReferido,
+    this.montoBonoReferido,
   });
 
   /// Nombre completo (persona física) o razón social/empresa (persona moral).
@@ -72,6 +76,25 @@ class RegistrarUsuarioRequest {
   /// miembro (ver Usuario.EsCorporativo).
   final bool esCorporativo;
 
+  /// Solo tiene sentido cuando [rol] es Vendedor — habilita desde el alta
+  /// que este vendedor pueda dar de alta usuarios en su equipo (ver
+  /// Usuario.PuedeRegistrarUsuarios). Por decisión de negocio, el default es
+  /// false: de inicio solo el equipo administrativo lo habilita.
+  final bool puedeRegistrarUsuarios;
+
+  /// Solo tiene sentido cuando [rol] es Vendedor — id del vendedor que lo
+  /// recomendó. La recomendación nace en estado Pendiente; un Administrador
+  /// la aprueba o rechaza aparte (ver ListarReferidosPendientes/AprobarReferido).
+  final String? referidoPorVendedorId;
+
+  /// Obligatorio si [referidoPorVendedorId] se manda — esquema del bono que
+  /// cobrará el recomendador por cada guía que venda este vendedor.
+  final TipoBonoReferido? tipoBonoReferido;
+
+  /// Obligatorio si [referidoPorVendedorId] se manda — monto fijo o
+  /// porcentaje (≤100 si [tipoBonoReferido] es Porcentaje) del bono.
+  final double? montoBonoReferido;
+
   Map<String, dynamic> toJson() => {
         'nombre': nombre,
         'email': email,
@@ -82,6 +105,10 @@ class RegistrarUsuarioRequest {
         if (rfc != null && rfc!.isNotEmpty) 'rfc': rfc,
         if (usuarioAgrupadorId != null) 'usuarioAgrupadorId': usuarioAgrupadorId,
         'esCorporativo': esCorporativo,
+        'puedeRegistrarUsuarios': puedeRegistrarUsuarios,
+        if (referidoPorVendedorId != null) 'referidoPorVendedorId': referidoPorVendedorId,
+        if (tipoBonoReferido != null) 'tipoBonoReferido': tipoBonoReferido!.toJson(),
+        if (montoBonoReferido != null) 'montoBonoReferido': montoBonoReferido,
       };
 }
 
@@ -256,6 +283,17 @@ class UsuariosService {
     }
   }
 
+  /// Habilita o quita a un vendedor ya existente el permiso de dar de alta
+  /// usuarios en su equipo — complementa al checkbox del alta (ver
+  /// UsuariosController.EstablecerPuedeRegistrarUsuarios).
+  Future<void> establecerPuedeRegistrarUsuarios(String usuarioId, bool puede) async {
+    try {
+      await _dio.post<void>('/usuarios/$usuarioId/puede-registrar-usuarios', data: {'puede': puede});
+    } on DioException catch (e) {
+      throw mapearErrorDio(e);
+    }
+  }
+
   /// Respaldo de Administrador cuando el correo de activación nunca llegó
   /// (ver UsuariosController.ConfirmarEmailManualmente) — solo tiene efecto
   /// real en una cuenta Mostrador todavía sin confirmar.
@@ -307,6 +345,23 @@ class UsuariosService {
     }
   }
 
+  /// Autoservicio "Mi perfil": elimino mi propia cuenta — requisito de
+  /// Google Play para apps que permiten crear cuenta desde dentro de ella.
+  /// Pide la contraseña vigente como comprobante de identidad. El backend
+  /// puede rechazarla (409) con un mensaje claro si hay comisiones o saldo
+  /// pendiente, si eres el único administrador activo, o si todavía tienes
+  /// un equipo/grupo a tu cargo — ver UsuariosController.EliminarMiCuenta.
+  /// No borra tus guías/facturas (se conservan por obligación fiscal, solo
+  /// se desvinculan de tu nombre); el llamador debe cerrar la sesión local
+  /// al recibir éxito, ya que el JWT sigue siendo válido hasta que expire.
+  Future<void> eliminarMiCuenta({required String password}) async {
+    try {
+      await _dio.post<void>('/usuarios/mi-cuenta/eliminar', data: {'password': password});
+    } on DioException catch (e) {
+      throw mapearErrorDio(e);
+    }
+  }
+
   /// Las cachuchas vigentes de un Usuario Administrativo — ver
   /// UsuariosController.ListarPermisosAdministrativos.
   Future<List<PermisoAdministrativo>> listarPermisosAdministrativos(String usuarioId) async {
@@ -337,6 +392,39 @@ class UsuariosService {
   Future<void> quitarPermisoAdministrativo(String usuarioId, PermisoAdministrativo permiso) async {
     try {
       await _dio.delete<void>('/usuarios/$usuarioId/permisos-administrativos/${permiso.toJson()}');
+    } on DioException catch (e) {
+      throw mapearErrorDio(e);
+    }
+  }
+
+  /// Vendedores con una recomendación todavía sin aprobar/rechazar — panel
+  /// de Administrador (ver UsuariosController.ListarReferidosPendientes).
+  Future<List<UsuarioDto>> listarReferidosPendientes() async {
+    try {
+      final respuesta = await _dio.get<List<dynamic>>('/usuarios/referidos-pendientes');
+      return respuesta.data!.map((e) => UsuarioDto.fromJson(e as Map<String, dynamic>)).toList();
+    } on DioException catch (e) {
+      throw mapearErrorDio(e);
+    }
+  }
+
+  /// Aprueba la recomendación de un vendedor — a partir de aquí cada guía
+  /// que venda genera el bono para quien lo recomendó.
+  Future<UsuarioDto> aprobarReferido(String usuarioId) async {
+    try {
+      final respuesta = await _dio.post<Map<String, dynamic>>('/usuarios/$usuarioId/aprobar-referido');
+      return UsuarioDto.fromJson(respuesta.data!);
+    } on DioException catch (e) {
+      throw mapearErrorDio(e);
+    }
+  }
+
+  /// Rechaza la recomendación de un vendedor — nunca se generará bono para
+  /// quien lo recomendó.
+  Future<UsuarioDto> rechazarReferido(String usuarioId) async {
+    try {
+      final respuesta = await _dio.post<Map<String, dynamic>>('/usuarios/$usuarioId/rechazar-referido');
+      return UsuarioDto.fromJson(respuesta.data!);
     } on DioException catch (e) {
       throw mapearErrorDio(e);
     }

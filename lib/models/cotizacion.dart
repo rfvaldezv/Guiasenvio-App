@@ -43,6 +43,8 @@ class CotizacionDto {
     required this.estado,
     required this.fechaExpiracion,
     required this.fechaCreacion,
+    this.paqueteriaSeleccionada,
+    this.servicioSeleccionado,
   });
 
   final String id;
@@ -67,6 +69,17 @@ class CotizacionDto {
   /// cotización aceptada sin guía.
   final DateTime fechaCreacion;
 
+  /// Para un agregador multi-paquetería (Manuable): la paquetería puntual
+  /// que el cliente eligió al cotizar — ver
+  /// OpcionCotizacionDto.paqueteriaReal. Null para proveedores de una sola
+  /// paquetería y para cotizaciones creadas antes de este cambio.
+  final String? paqueteriaSeleccionada;
+
+  /// Junto con [paqueteriaSeleccionada]: el nivel de servicio puntual que el
+  /// cliente eligió dentro de esa paquetería. Null si el proveedor no
+  /// distingue nivel de servicio.
+  final String? servicioSeleccionado;
+
   factory CotizacionDto.fromJson(Map<String, dynamic> json) => CotizacionDto(
         id: json['id'] as String,
         clienteFinalId: json['clienteFinalId'] as String?,
@@ -90,5 +103,7 @@ class CotizacionDto {
         fechaCreacion: json['fechaCreacion'] == null
             ? DateTime.parse(json['fechaExpiracion'] as String)
             : DateTime.parse(json['fechaCreacion'] as String),
+        paqueteriaSeleccionada: json['paqueteriaSeleccionada'] as String?,
+        servicioSeleccionado: json['servicioSeleccionado'] as String?,
       );
 }

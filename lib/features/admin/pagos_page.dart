@@ -12,6 +12,7 @@ import '../../services/clientes_service.dart';
 import '../../services/pagos_service.dart';
 import '../../services/usuarios_service.dart';
 import '../pagos/descargar_estado_cuenta.dart';
+import '../pagos/editar_cliente_dialog.dart';
 import '../pagos/gestionar_metodo_pago_page.dart';
 import '../pagos/registrar_recarga_prepago_dialog.dart';
 import 'registrar_abono_dialog.dart';
@@ -149,17 +150,43 @@ class _SelectorVendedorClienteState extends ConsumerState<_SelectorVendedorClien
               child: Center(child: Text('Este vendedor no tiene clientes con este esquema de pago.')),
             )
           else if (_clientes.isNotEmpty)
-            DropdownButtonFormField<ClienteFinalDto>(
-              initialValue: _clienteSeleccionado,
-              isExpanded: true,
-              decoration: const InputDecoration(labelText: 'Cliente'),
-              items: _clientes
-                  .map((c) => DropdownMenuItem(value: c, child: Text(c.razonSocial, overflow: TextOverflow.ellipsis)))
-                  .toList(),
-              onChanged: (valor) {
-                setState(() => _clienteSeleccionado = valor);
-                widget.onClienteSeleccionado(valor);
-              },
+            Row(
+              children: [
+                Expanded(
+                  child: DropdownButtonFormField<ClienteFinalDto>(
+                    initialValue: _clienteSeleccionado,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Cliente'),
+                    items: _clientes
+                        .map((c) => DropdownMenuItem(value: c, child: Text(c.razonSocial, overflow: TextOverflow.ellipsis)))
+                        .toList(),
+                    onChanged: (valor) {
+                      setState(() => _clienteSeleccionado = valor);
+                      widget.onClienteSeleccionado(valor);
+                    },
+                  ),
+                ),
+                if (_clienteSeleccionado != null) ...[
+                  const SizedBox(width: 4),
+                  IconButton(
+                    tooltip: 'Editar cliente',
+                    icon: const Icon(Icons.edit_outlined),
+                    onPressed: () async {
+                      final cliente = _clienteSeleccionado!;
+                      final actualizado = await showDialog<ClienteFinalDto>(
+                        context: context,
+                        builder: (_) => EditarClienteDialog(cliente: cliente),
+                      );
+                      if (actualizado == null || !mounted) return;
+                      setState(() {
+                        _clientes = _clientes.map((c) => c.id == actualizado.id ? actualizado : c).toList();
+                        _clienteSeleccionado = actualizado;
+                      });
+                      widget.onClienteSeleccionado(actualizado);
+                    },
+                  ),
+                ],
+              ],
             ),
         ],
       ],

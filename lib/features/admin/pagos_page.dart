@@ -7,44 +7,47 @@ import '../../core/widgets/error_banner.dart';
 import '../../models/cliente_final.dart';
 import '../../models/cuenta_corriente.dart';
 import '../../models/cuenta_prepago.dart';
+import '../../models/forma_pago.dart';
 import '../../models/usuario.dart';
 import '../../services/clientes_service.dart';
 import '../../services/pagos_service.dart';
 import '../../services/usuarios_service.dart';
 import '../pagos/descargar_estado_cuenta.dart';
 import '../pagos/editar_cliente_dialog.dart';
-import '../pagos/gestionar_metodo_pago_page.dart';
 import '../pagos/registrar_recarga_prepago_dialog.dart';
 import 'registrar_abono_dialog.dart';
 
 final _formatoMoneda = NumberFormat.currency(locale: 'es_MX', symbol: r'$');
 final _formatoFecha = DateFormat('d MMM y, HH:mm', 'es_MX');
 
-/// Pantalla exclusiva de Administrador: los 3 esquemas de pago de los
-/// clientes (ver README) en 3 pestañas — Crédito (cuenta corriente, ya
-/// existía) y Prepago (saldo prepagado, espejo de crédito) llevan cuenta,
-/// estado de cuenta descargable y abono/recarga manual; Pago inmediato solo
-/// administra la tarjeta guardada de Openpay, no tiene saldo que consultar.
+/// Pantalla exclusiva de Administrador: Crédito (cuenta corriente, ya
+/// existía) y Prepago (saldo prepagado, espejo de crédito) en 2 pestañas —
+/// ambos llevan cuenta, estado de cuenta descargable y abono/recarga manual.
+///
+/// Antes traía una tercera pestaña "Pago inmediato" (solo gestionaba la
+/// tarjeta guardada de Openpay, sin saldo ni movimientos que la emparejaran
+/// con las otras dos) — se quitó de aquí y esa función se promovió a la
+/// pantalla de Clientes (ver ClientesPage._gestionarTarjeta), junto al resto
+/// de acciones por cliente, en vez de vivir en una pestaña que no encajaba
+/// con el resto de esta pantalla.
 class PagosPage extends StatelessWidget {
   const PagosPage({super.key});
 
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
-      length: 3,
+      length: 2,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('Pagos'),
+          title: const Text('Crédito y Prepago'),
           bottom: const TabBar(tabs: [
             Tab(text: 'Crédito'),
             Tab(text: 'Prepago'),
-            Tab(text: 'Pago inmediato'),
           ]),
         ),
         body: const TabBarView(children: [
           _CuentaTab(esquema: TipoPagoCliente.credito),
           _CuentaTab(esquema: TipoPagoCliente.prepago),
-          _TarjetasTab(),
         ]),
       ),
     );
@@ -372,13 +375,31 @@ class _CuentaDetalleState extends ConsumerState<_CuentaDetalle> {
   Widget _filaMovimientoCredito(BuildContext context, MovimientoCuentaCorrienteDto m) {
     final esCargo = m.tipo == TipoMovimientoCuentaCorriente.cargo;
     final color = esCargo ? Theme.of(context).colorScheme.error : Colors.green;
-    return _filaMovimiento(context, concepto: m.concepto, fecha: m.fecha, monto: m.monto, saldoResultante: m.saldoResultante, positivo: !esCargo, color: color);
+    return _filaMovimiento(
+      context,
+      concepto: m.concepto,
+      fecha: m.fecha,
+      monto: m.monto,
+      saldoResultante: m.saldoResultante,
+      positivo: !esCargo,
+      color: color,
+      formaPago: m.formaPago,
+    );
   }
 
   Widget _filaMovimientoPrepago(BuildContext context, MovimientoCuentaPrepagoDto m) {
     final esConsumo = m.tipo == TipoMovimientoCuentaPrepago.consumo;
     final color = esConsumo ? Theme.of(context).colorScheme.error : Colors.green;
-    return _filaMovimiento(context, concepto: m.concepto, fecha: m.fecha, monto: m.monto, saldoResultante: m.saldoResultante, positivo: !esConsumo, color: color);
+    return _filaMovimiento(
+      context,
+      concepto: m.concepto,
+      fecha: m.fecha,
+      monto: m.monto,
+      saldoResultante: m.saldoResultante,
+      positivo: !esConsumo,
+      color: color,
+      formaPago: m.formaPago,
+    );
   }
 
   Widget _filaMovimiento(
@@ -389,13 +410,15 @@ class _CuentaDetalleState extends ConsumerState<_CuentaDetalle> {
     required double saldoResultante,
     required bool positivo,
     required Color color,
+    FormaPago? formaPago,
   }) {
+    final subtitulo = formaPago == null ? _formatoFecha.format(fecha) : '${_formatoFecha.format(fecha)} · ${formaPago.etiqueta}';
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
       child: ListTile(
         leading: Icon(positivo ? Icons.arrow_downward : Icons.arrow_upward, color: color),
         title: Text(concepto),
-        subtitle: Text(_formatoFecha.format(fecha)),
+        subtitle: Text(subtitulo),
         trailing: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           crossAxisAlignment: CrossAxisAlignment.end,
@@ -405,84 +428,6 @@ class _CuentaDetalleState extends ConsumerState<_CuentaDetalle> {
           ],
         ),
       ),
-    );
-  }
-}
-
-/// Pago inmediato: solo la tarjeta guardada de Openpay — sin saldo ni
-/// estado de cuenta (cada guía se cobra y se liquida en el momento).
-class _TarjetasTab extends ConsumerStatefulWidget {
-  const _TarjetasTab();
-
-  @override
-  ConsumerState<_TarjetasTab> createState() => _TarjetasTabState();
-}
-
-class _TarjetasTabState extends ConsumerState<_TarjetasTab> {
-  ClienteFinalDto? _cliente;
-
-  @override
-  Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
-      children: [
-        _SelectorVendedorCliente(
-          esquema: TipoPagoCliente.pagoInmediato,
-          onClienteSeleccionado: (c) => setState(() => _cliente = c),
-        ),
-        if (_cliente != null) ...[
-          const SizedBox(height: 16),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Icon(
-                        _cliente!.tieneTarjetaGuardada ? Icons.credit_card : Icons.credit_card_off_outlined,
-                        color: _cliente!.tieneTarjetaGuardada ? Colors.green : Colors.grey,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          _cliente!.tieneTarjetaGuardada
-                              ? '${_cliente!.tarjetaMarca ?? 'Tarjeta'} terminación ${_cliente!.tarjetaUltimosDigitos ?? '----'}'
-                              : 'Sin tarjeta guardada',
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  FilledButton.icon(
-                    onPressed: () async {
-                      await Navigator.of(context).push(
-                        MaterialPageRoute(builder: (_) => GestionarMetodoPagoPage(cliente: _cliente!)),
-                      );
-                      // Al volver, se vuelve a consultar el cliente (en vez
-                      // de confiar en un valor de regreso de
-                      // GestionarMetodoPagoPage) para reflejar la tarjeta
-                      // tal como quedó guardada en el backend.
-                      if (!mounted) return;
-                      try {
-                        final actualizado = await ref.read(clientesServiceProvider).obtenerPorId(_cliente!.id);
-                        if (mounted) setState(() => _cliente = actualizado);
-                      } on ApiException {
-                        // Si falla el refresco, se deja el estado anterior
-                        // en pantalla — no es crítico, el usuario puede
-                        // volver a elegir el cliente para verlo actualizado.
-                      }
-                    },
-                    icon: const Icon(Icons.credit_card_outlined),
-                    label: const Text('Gestionar tarjeta'),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ],
     );
   }
 }

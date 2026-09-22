@@ -9,19 +9,23 @@ class RegistrarClienteRequest {
   const RegistrarClienteRequest({
     required this.razonSocial,
     required this.email,
-    required this.tipoPago,
+    required this.segmento,
     required this.vendedorId,
     this.rfc,
     this.limiteCredito,
+    this.diasCredito,
     this.esOcasional = false,
   });
 
   final String razonSocial;
   final String email;
-  final TipoPagoCliente tipoPago;
+  final Segmento segmento;
   final String vendedorId;
   final String? rfc;
   final double? limiteCredito;
+
+  /// Solo tiene sentido cuando [segmento] es L5 Crédito.
+  final int? diasCredito;
 
   /// Checkout de invitado (ver ClienteFinal.EsOcasional en el backend y
   /// cotizador_page.dart _checkoutInvitado) — true solo cuando este cliente
@@ -31,10 +35,11 @@ class RegistrarClienteRequest {
   Map<String, dynamic> toJson() => {
         'razonSocial': razonSocial,
         'email': email,
-        'tipoPago': tipoPago.toJson(),
+        'segmento': segmento,
         'vendedorId': vendedorId,
         if (rfc != null) 'rfc': rfc,
         if (limiteCredito != null) 'limiteCredito': limiteCredito,
+        if (diasCredito != null) 'diasCredito': diasCredito,
         'esOcasional': esOcasional,
       };
 }
@@ -174,6 +179,48 @@ class ClientesService {
           'deviceSessionId': deviceSessionId,
           'autorizado': autorizado,
         },
+      );
+      return ClienteFinalDto.fromJson(respuesta.data!);
+    } on DioException catch (e) {
+      throw mapearErrorDio(e);
+    }
+  }
+
+  /// Cambia el segmento comercial del cliente (y, si aplica, su límite/días
+  /// de crédito) — ver ActualizarEsquemaPagoCommand en el backend. La
+  /// respuesta es 204 sin cuerpo, así que quien llame debe volver a
+  /// consultar el cliente (ver [obtenerPorId]) para refrescar la UI con el
+  /// nuevo segmento.
+  Future<void> cambiarSegmento(
+    String clienteFinalId, {
+    required Segmento segmento,
+    double? limiteCredito,
+    int? diasCredito,
+  }) async {
+    try {
+      await _dio.put<void>(
+        '/clientes/$clienteFinalId/esquema-pago',
+        data: {
+          'segmento': segmento,
+          'limiteCredito': limiteCredito,
+          if (diasCredito != null) 'diasCredito': diasCredito,
+        },
+      );
+    } on DioException catch (e) {
+      throw mapearErrorDio(e);
+    }
+  }
+
+  /// Liga (o quita, con [cuentaId] null) la cuenta exclusiva de este cliente
+  /// — ver ClienteFinal.CuentaExclusivaId en el backend. A partir de esto,
+  /// aceptar una cotización de este cliente contra otra cuenta se rechaza, y
+  /// es lo que usa el generador masivo de guías para saber contra qué cuenta
+  /// generar las suyas.
+  Future<ClienteFinalDto> asignarCuentaExclusiva(String clienteFinalId, {required String? cuentaId}) async {
+    try {
+      final respuesta = await _dio.put<Map<String, dynamic>>(
+        '/clientes/$clienteFinalId/cuenta-exclusiva',
+        data: {'cuentaId': cuentaId},
       );
       return ClienteFinalDto.fromJson(respuesta.data!);
     } on DioException catch (e) {

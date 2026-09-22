@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/network/api_exception.dart';
 import '../core/network/dio_client.dart';
+import '../models/cliente_final.dart';
 import '../models/cotizacion.dart';
 import '../models/opcion_cotizacion.dart';
 
@@ -14,8 +15,7 @@ class CotizarOpcionesRequest {
     required this.largoCm,
     required this.anchoCm,
     required this.altoCm,
-    this.usuarioAgrupadorId,
-    this.esMostrador = false,
+    required this.segmento,
   });
 
   final String origen;
@@ -27,15 +27,13 @@ class CotizarOpcionesRequest {
 
   /// El cliente final todavía no se conoce al cotizar (es un dato de
   /// facturación, se captura hasta aceptar) — el precio se resuelve con el
-  /// tarifario ligado al vendedor (aquí se manda su propio id) o, en su
-  /// defecto, el predeterminado del proveedor.
-  final String? usuarioAgrupadorId;
-
-  /// true si quien cotiza es un usuario de rol Mostrador (sin vendedor
-  /// ligado): además del predeterminado, el backend también busca el
-  /// tarifario de mostrador del proveedor. Los invitados no mandan esto en
-  /// true — ellos siempre caen al predeterminado (el más costoso).
-  final bool esMostrador;
+  /// tarifario del segmento indicado (o el predeterminado de la cuenta, en
+  /// su defecto): el vendedor/app ya sabe qué segmento está cotizando (el
+  /// del vendedor autenticado, o L1 Mostrador para un invitado sin cuenta)
+  /// — ver CotizarOpcionesQuery en el backend. Es solo provisional: si el
+  /// cliente que finalmente se elige tiene otro segmento, el precio se
+  /// vuelve a resolver al aceptar (ver AceptarCotizacionCommand).
+  final Segmento segmento;
 
   Map<String, dynamic> toJson() => {
         'origen': origen,
@@ -44,8 +42,7 @@ class CotizarOpcionesRequest {
         'largoCm': largoCm,
         'anchoCm': anchoCm,
         'altoCm': altoCm,
-        if (usuarioAgrupadorId != null) 'usuarioAgrupadorId': usuarioAgrupadorId,
-        'esMostrador': esMostrador,
+        'segmento': segmento,
       };
 }
 
@@ -60,8 +57,7 @@ class CrearCotizacionRequest {
     required this.largoCm,
     required this.anchoCm,
     required this.altoCm,
-    this.usuarioAgrupadorId,
-    this.esMostrador = false,
+    required this.segmento,
     this.paqueteriaSeleccionada,
     this.servicioSeleccionado,
   });
@@ -75,8 +71,10 @@ class CrearCotizacionRequest {
   final double largoCm;
   final double anchoCm;
   final double altoCm;
-  final String? usuarioAgrupadorId;
-  final bool esMostrador;
+
+  /// Ver [CotizarOpcionesRequest.segmento] — mismo criterio, provisional
+  /// hasta que se acepte la cotización con el cliente real.
+  final Segmento segmento;
 
   /// Para un agregador multi-paquetería (Manuable): la paquetería puntual
   /// (OpcionCotizacionDto.paqueteriaReal) que el vendedor eligió entre las
@@ -101,8 +99,7 @@ class CrearCotizacionRequest {
         'largoCm': largoCm,
         'anchoCm': anchoCm,
         'altoCm': altoCm,
-        if (usuarioAgrupadorId != null) 'usuarioAgrupadorId': usuarioAgrupadorId,
-        'esMostrador': esMostrador,
+        'segmento': segmento,
         if (paqueteriaSeleccionada != null) 'paqueteriaSeleccionada': paqueteriaSeleccionada,
         if (servicioSeleccionado != null) 'servicioSeleccionado': servicioSeleccionado,
       };

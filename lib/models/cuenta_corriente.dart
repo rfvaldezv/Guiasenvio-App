@@ -1,3 +1,5 @@
+import 'forma_pago.dart';
+
 enum TipoMovimientoCuentaCorriente { cargo, abono }
 
 TipoMovimientoCuentaCorriente tipoMovimientoCuentaCorrienteFromJson(String valor) => switch (valor) {
@@ -27,6 +29,7 @@ class MovimientoCuentaCorrienteDto {
     required this.concepto,
     required this.guiaId,
     required this.fecha,
+    required this.formaPago,
   });
 
   final String id;
@@ -37,6 +40,9 @@ class MovimientoCuentaCorrienteDto {
   final String? guiaId;
   final DateTime fecha;
 
+  /// Medio por el que entró el dinero — solo en movimientos de tipo abono.
+  final FormaPago? formaPago;
+
   factory MovimientoCuentaCorrienteDto.fromJson(Map<String, dynamic> json) => MovimientoCuentaCorrienteDto(
         id: json['id'] as String,
         tipo: tipoMovimientoCuentaCorrienteFromJson(json['tipo'] as String),
@@ -45,6 +51,7 @@ class MovimientoCuentaCorrienteDto {
         concepto: json['concepto'] as String,
         guiaId: json['guiaId'] as String?,
         fecha: DateTime.parse(json['fecha'] as String),
+        formaPago: json['formaPago'] == null ? null : formaPagoFromJson(json['formaPago'] as String),
       );
 }
 

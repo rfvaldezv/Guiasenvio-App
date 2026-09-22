@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/widgets/error_banner.dart';
 import '../../models/cuenta_prepago.dart';
+import '../../models/forma_pago.dart';
 import '../../services/pagos_service.dart';
 
 /// Diálogo para registrar una recarga manual de saldo prepago
@@ -26,6 +27,7 @@ class _RegistrarRecargaPrepagoDialogState extends ConsumerState<RegistrarRecarga
   final _formKey = GlobalKey<FormState>();
   final _montoController = TextEditingController();
   final _conceptoController = TextEditingController();
+  FormaPago? _formaPago;
   bool _registrando = false;
   String? _mensajeError;
 
@@ -48,6 +50,7 @@ class _RegistrarRecargaPrepagoDialogState extends ConsumerState<RegistrarRecarga
             widget.clienteFinalId,
             double.parse(_montoController.text.trim()),
             _conceptoController.text.trim(),
+            _formaPago!,
           );
       if (mounted) Navigator.of(context).pop(actualizada);
     } on ApiException catch (e) {
@@ -96,6 +99,16 @@ class _RegistrarRecargaPrepagoDialogState extends ConsumerState<RegistrarRecarga
                   controller: _conceptoController,
                   decoration: const InputDecoration(labelText: 'Concepto'),
                   validator: (v) => (v == null || v.trim().isEmpty) ? 'Requerido.' : null,
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<FormaPago>(
+                  initialValue: _formaPago,
+                  decoration: const InputDecoration(labelText: 'Forma de pago'),
+                  items: FormaPago.values
+                      .map((f) => DropdownMenuItem(value: f, child: Text(f.etiqueta)))
+                      .toList(),
+                  onChanged: (valor) => setState(() => _formaPago = valor),
+                  validator: (v) => v == null ? 'Requerido.' : null,
                 ),
               ],
             ),

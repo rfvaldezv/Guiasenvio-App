@@ -6,11 +6,29 @@ import 'package:dio/dio.dart';
 /// extraído de una respuesta application/problem+json de ASP.NET Core
 /// (equivalente a extraerMensajeError() del frontend React original).
 class ApiException implements Exception {
-  const ApiException(this.mensaje, {this.statusCode, this.erroresPorCampo});
+  const ApiException(
+    this.mensaje, {
+    this.statusCode,
+    this.erroresPorCampo,
+    this.requiere3ds = false,
+    this.challengeUrl,
+    this.cargoId,
+  });
 
   final String mensaje;
   final int? statusCode;
   final Map<String, List<String>>? erroresPorCampo;
+
+  /// Certificación Openpay (2026-09-11): true cuando el backend respondió 402
+  /// porque el banco exige 3D Secure antes de cobrar (ver
+  /// Openpay3dsRequeridoException/ExceptionHandlingMiddleware en la API). En
+  /// ese caso [mensaje] NO es un error para mostrar tal cual — quien capture
+  /// este ApiException debe abrir [challengeUrl] en un WebView y, cuando el
+  /// banco confirme, reintentar con [cargoId] contra el endpoint
+  /// "confirmar-3ds" (ver GuiasService.confirmarPago3ds).
+  final bool requiere3ds;
+  final String? challengeUrl;
+  final String? cargoId;
 
   @override
   String toString() => mensaje;
@@ -64,6 +82,15 @@ ApiException mapearErrorDio(DioException error) {
     }
     final titulo = data['title'];
     if (titulo is String && titulo.isNotEmpty) {
+      if (statusCode == 402 && data['requiere3ds'] == true) {
+        return ApiException(
+          titulo,
+          statusCode: statusCode,
+          requiere3ds: true,
+          challengeUrl: data['challengeUrl'] as String?,
+          cargoId: data['cargoId'] as String?,
+        );
+      }
       return ApiException(titulo, statusCode: statusCode);
     }
   }

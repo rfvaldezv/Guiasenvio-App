@@ -113,6 +113,24 @@ class GuiasService {
     }
   }
 
+  /// Certificación Openpay (2026-09-11): segundo paso de [generar] cuando
+  /// Openpay respondió 402 (ver ApiException.requiere3ds) — se manda
+  /// EXACTAMENTE la misma [request] del intento original más el `cargoId`
+  /// que venía en el 402, después de que el cliente completó el reto de 3D
+  /// Secure en Desafio3dsWebView (ver GuiasController.ConfirmarPago3ds /
+  /// ConfirmarPago3dsYGenerarGuiaCommand).
+  Future<GuiaDto> confirmarPago3ds(GenerarGuiaRequest request, String cargoId) async {
+    try {
+      final respuesta = await _dio.post<Map<String, dynamic>>(
+        '/guias/confirmar-3ds',
+        data: {'datosGuia': request.toJson(), 'cargoId': cargoId},
+      );
+      return GuiaDto.fromJson(respuesta.data!);
+    } on DioException catch (e) {
+      throw mapearErrorDio(e);
+    }
+  }
+
   Future<List<GuiaDto>> listarPorVendedor(String vendedorId, {DateTime? desde, DateTime? hasta}) async {
     try {
       final respuesta = await _dio.get<List<dynamic>>(
@@ -160,6 +178,10 @@ class GuiasService {
     DateTime? hasta,
     String? clienteFinalId,
     String? proveedorId,
+    // "Bandeja" de solicitudes de cancelación sin resolver (panel de
+    // Soporte) — ver GuiaDto.tieneSolicitudCancelacionPendiente. true = solo
+    // esas; se omite (null) para no filtrar, igual que el resto de filtros.
+    bool? soloConSolicitudCancelacionPendiente,
   }) async {
     try {
       final respuesta = await _dio.get<List<dynamic>>(
@@ -172,6 +194,8 @@ class GuiasService {
           if (hasta != null) 'hasta': hasta.toIso8601String(),
           if (clienteFinalId != null) 'clienteFinalId': clienteFinalId,
           if (proveedorId != null) 'proveedorId': proveedorId,
+          if (soloConSolicitudCancelacionPendiente != null)
+            'soloConSolicitudCancelacionPendiente': soloConSolicitudCancelacionPendiente,
         },
       );
       return (respuesta.data ?? []).map((e) => GuiaDto.fromJson(e as Map<String, dynamic>)).toList();

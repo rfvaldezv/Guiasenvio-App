@@ -244,7 +244,7 @@ class SerieLineChartCard extends StatelessWidget {
                         color: AppTheme.colorIcono,
                         barWidth: 3,
                         dotData: const FlDotData(show: false),
-                        belowBarData: BarAreaData(show: true, color: AppTheme.colorIcono.withOpacity(0.15)),
+                        belowBarData: BarAreaData(show: true, color: AppTheme.colorIcono.withValues(alpha: 0.15)),
                       ),
                     ],
                   ),
@@ -388,7 +388,7 @@ class RankingCard extends StatelessWidget {
                       children: [
                         CircleAvatar(
                           radius: 12,
-                          backgroundColor: AppTheme.colorPrimario.withOpacity(0.1),
+                          backgroundColor: AppTheme.colorPrimario.withValues(alpha: 0.1),
                           child: Text('${i + 1}', style: const TextStyle(fontSize: 12, color: AppTheme.colorPrimario, fontWeight: FontWeight.bold)),
                         ),
                         const SizedBox(width: 10),

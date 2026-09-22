@@ -6,7 +6,13 @@ import 'package:flutter/material.dart';
 class AppTheme {
   const AppTheme._();
 
-  static const Color colorPrimario = Color(0xFF373C73); // navy oficial de marca
+  /// Navy actualizado (2026-09-15) a pedido del cliente: el anterior
+  /// (#373C73) se sentía "pálido"; este se muestreó a pixel de la tarjeta
+  /// de marca navy que envió. `ColorScheme.fromSeed` fija el tono del rol
+  /// "primary" a un valor canónico (no usa el seed tal cual), así que en
+  /// [claro] se fuerza con `.copyWith` para que el AppBar/botones muestren
+  /// este navy exacto y no una versión más clara derivada del algoritmo.
+  static const Color colorPrimario = Color(0xFF000F49); // navy oficial de marca
   static const Color colorAcento = Color(0xFFF5B55A); // naranja oficial de marca
   static const Color colorIcono = Color(0xFF51A6D4); // azul oficial de marca
   static const Color colorNeutro = Color(0xFF8C8E96); // gris oficial de marca
@@ -16,11 +22,28 @@ class AppTheme {
   /// que el recorte del logo pegue sin borde visible contra ese fondo.
   static const Color colorFondoSplash = Color(0xFF2B3865);
 
+  /// Degradado "hero" oscuro para el login (y cualquier otra pantalla que
+  /// quiera el mismo tratamiento) — recalculado (2026-09-15) en proporción
+  /// al nuevo [colorPrimario]: arranca en el navy de marca y se profundiza
+  /// hasta casi negro, con resplandores naranja/azul de marca encima.
+  static const Color colorFondoHeroInicio = Color(0xFF000F49);
+  static const Color colorFondoHeroMedio = Color(0xFF000B34);
+  static const Color colorFondoHeroFin = Color(0xFF000828);
+  static const Color colorGlowNaranja = Color(0xFFF6A94A);
+  static const Color colorGlowAzul = Color(0xFF4D9FD6);
+
   static ThemeData get claro {
     final ColorScheme esquema = ColorScheme.fromSeed(
       seedColor: colorPrimario,
       secondary: colorAcento,
       brightness: Brightness.light,
+    ).copyWith(
+      // Sin este copyWith, Material 3 no usaría el navy exacto de marca en
+      // el rol "primary" (ver comentario en colorPrimario arriba) — con él,
+      // el AppBar, botones y demás superficies "primary" sí muestran el
+      // navy nuevo tal cual lo aprobó el cliente.
+      primary: colorPrimario,
+      onPrimary: Colors.white,
     );
 
     return ThemeData(
@@ -48,7 +71,7 @@ class AppTheme {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         margin: const EdgeInsets.symmetric(vertical: 8),
       ),
-      navigationDrawerTheme: NavigationDrawerThemeData(
+      navigationDrawerTheme: const NavigationDrawerThemeData(
         backgroundColor: Colors.white,
         surfaceTintColor: Colors.transparent,
       ),

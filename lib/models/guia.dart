@@ -80,6 +80,9 @@ class GuiaDto {
     this.paqueteriaReal,
     this.servicioReal,
     this.facturaEmitidaId,
+    this.clienteNombre,
+    this.vendedorNombre,
+    this.tieneSolicitudCancelacionPendiente = false,
   });
 
   final String id;
@@ -130,6 +133,22 @@ class GuiaDto {
   /// puede ofrecer descargar el XML/PDF del CFDI directamente aquí.
   final String? facturaEmitidaId;
 
+  /// Nombre/razón social del cliente y del vendedor, ya resueltos por el
+  /// backend (ver GuiaDto.ClienteNombre/VendedorNombre) — null solo si el
+  /// handler que armó esta guía no los resolvió (p. ej. respuestas viejas
+  /// en caché). Para las pantallas de Soporte/Reportes/Facturación, en vez
+  /// de mostrar el Guid crudo de clienteFinalId/vendedorId.
+  final String? clienteNombre;
+  final String? vendedorNombre;
+
+  /// Si esta guía tiene una "solicitud de cancelación" del vendedor (ver
+  /// GuiasService.solicitarCancelacion) todavía sin resolver — ver
+  /// GuiaDto.TieneSolicitudCancelacionPendiente en el backend. Se limpia
+  /// solo cuando alguien de Soporte/Administrador realmente cancela la guía
+  /// (GuiasService.cancelar); no hay forma de "descartar" la solicitud sin
+  /// cancelar.
+  final bool tieneSolicitudCancelacionPendiente;
+
   factory GuiaDto.fromJson(Map<String, dynamic> json) => GuiaDto(
         id: json['id'] as String,
         cotizacionId: json['cotizacionId'] as String?,
@@ -161,6 +180,9 @@ class GuiaDto {
         paqueteriaReal: json['paqueteriaReal'] as String?,
         servicioReal: json['servicioReal'] as String?,
         facturaEmitidaId: json['facturaEmitidaId'] as String?,
+        clienteNombre: json['clienteNombre'] as String?,
+        vendedorNombre: json['vendedorNombre'] as String?,
+        tieneSolicitudCancelacionPendiente: json['tieneSolicitudCancelacionPendiente'] as bool? ?? false,
       );
 }
 

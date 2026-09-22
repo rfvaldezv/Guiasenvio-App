@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/widgets/error_banner.dart';
 import '../../models/cuenta_corriente.dart';
+import '../../models/forma_pago.dart';
 import '../../services/pagos_service.dart';
 
 /// Diálogo para registrar un abono a la cuenta corriente de un cliente de
@@ -23,6 +24,7 @@ class _RegistrarAbonoDialogState extends ConsumerState<RegistrarAbonoDialog> {
   final _formKey = GlobalKey<FormState>();
   final _montoController = TextEditingController();
   final _conceptoController = TextEditingController();
+  FormaPago? _formaPago;
   bool _registrando = false;
   String? _mensajeError;
 
@@ -45,6 +47,7 @@ class _RegistrarAbonoDialogState extends ConsumerState<RegistrarAbonoDialog> {
             widget.clienteFinalId,
             double.parse(_montoController.text.trim()),
             _conceptoController.text.trim(),
+            _formaPago!,
           );
       if (mounted) Navigator.of(context).pop(actualizada);
     } on ApiException catch (e) {
@@ -88,6 +91,16 @@ class _RegistrarAbonoDialogState extends ConsumerState<RegistrarAbonoDialog> {
                   controller: _conceptoController,
                   decoration: const InputDecoration(labelText: 'Concepto'),
                   validator: (v) => (v == null || v.trim().isEmpty) ? 'Requerido.' : null,
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<FormaPago>(
+                  initialValue: _formaPago,
+                  decoration: const InputDecoration(labelText: 'Forma de pago'),
+                  items: FormaPago.values
+                      .map((f) => DropdownMenuItem(value: f, child: Text(f.etiqueta)))
+                      .toList(),
+                  onChanged: (valor) => setState(() => _formaPago = valor),
+                  validator: (v) => v == null ? 'Requerido.' : null,
                 ),
               ],
             ),

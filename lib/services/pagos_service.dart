@@ -7,6 +7,7 @@ import '../core/network/api_exception.dart';
 import '../core/network/dio_client.dart';
 import '../models/cuenta_corriente.dart';
 import '../models/cuenta_prepago.dart';
+import '../models/forma_pago.dart';
 import '../models/formato_estado_cuenta.dart';
 
 /// Archivo descargado (estado de cuenta en CSV o PDF) — espejo de
@@ -32,11 +33,11 @@ class PagosService {
     }
   }
 
-  Future<CuentaCorrienteDto> registrarAbono(String clienteFinalId, double monto, String concepto) async {
+  Future<CuentaCorrienteDto> registrarAbono(String clienteFinalId, double monto, String concepto, FormaPago formaPago) async {
     try {
       final respuesta = await _dio.post<Map<String, dynamic>>(
         '/pagos/abonos',
-        data: {'clienteFinalId': clienteFinalId, 'monto': monto, 'concepto': concepto},
+        data: {'clienteFinalId': clienteFinalId, 'monto': monto, 'concepto': concepto, 'formaPago': formaPago.toJson()},
       );
       return CuentaCorrienteDto.fromJson(respuesta.data!);
     } on DioException catch (e) {
@@ -58,11 +59,11 @@ class PagosService {
   /// Registro manual de una recarga de saldo prepago ya recibida
   /// (depósito/transferencia) — no pasa por ninguna pasarela de pagos,
   /// igual que registrarAbono para crédito (ver README).
-  Future<CuentaPrepagoDto> registrarRecargaPrepago(String clienteFinalId, double monto, String concepto) async {
+  Future<CuentaPrepagoDto> registrarRecargaPrepago(String clienteFinalId, double monto, String concepto, FormaPago formaPago) async {
     try {
       final respuesta = await _dio.post<Map<String, dynamic>>(
         '/pagos/recargas-prepago',
-        data: {'clienteFinalId': clienteFinalId, 'monto': monto, 'concepto': concepto},
+        data: {'clienteFinalId': clienteFinalId, 'monto': monto, 'concepto': concepto, 'formaPago': formaPago.toJson()},
       );
       return CuentaPrepagoDto.fromJson(respuesta.data!);
     } on DioException catch (e) {

@@ -1,3 +1,6 @@
+import 'cliente_final.dart';
+import 'segmento_comercial.dart';
+
 class RangoTarifaDto {
   const RangoTarifaDto({
     required this.id,
@@ -40,10 +43,8 @@ class TarifarioDto {
     required this.nombre,
     required this.proveedorId,
     required this.cuentaId,
-    required this.clienteFinalId,
-    required this.usuarioAgrupadorId,
+    required this.segmento,
     required this.esPredeterminado,
-    required this.esMostrador,
     required this.activo,
     required this.vigenciaInicio,
     required this.vigenciaFin,
@@ -59,10 +60,11 @@ class TarifarioDto {
   /// Tarifario.CuentaId en el backend (obligatoria: dos cuentas del mismo
   /// proveedor pueden tener condiciones distintas).
   final String cuentaId;
-  final String? clienteFinalId;
-  final String? usuarioAgrupadorId;
+
+  /// Mutuamente excluyente con [esPredeterminado] — ver Tarifario.Segmento
+  /// en el backend.
+  final Segmento? segmento;
   final bool esPredeterminado;
-  final bool esMostrador;
   final bool activo;
   final DateTime vigenciaInicio;
   final DateTime? vigenciaFin;
@@ -73,14 +75,15 @@ class TarifarioDto {
   /// null si este tarifario no tiene margen configurado.
   final double? porcentajeMargen;
 
-  /// Etiqueta corta para mostrar a qué le pertenece este tarifario — ver
-  /// Tarifario, en el dominio: exactamente una de estas cuatro condiciones.
-  String get etiquetaTipo {
+  /// Etiqueta corta para mostrar a qué le pertenece este tarifario —
+  /// resuelve el nombre de [segmento] contra el catálogo ya cargado (ver
+  /// segmentosComercialesProvider); si no se tiene a la mano, cae al propio
+  /// código en vez de tronar.
+  String etiquetaTipo([List<SegmentoComercialDto> segmentosComerciales = const []]) {
     if (esPredeterminado) return 'Predeterminado';
-    if (esMostrador) return 'Mostrador';
-    if (clienteFinalId != null) return 'Cliente específico';
-    if (usuarioAgrupadorId != null) return 'Grupo de vendedor';
-    return 'Sin clasificar';
+    final codigo = segmento;
+    if (codigo == null) return 'Sin clasificar';
+    return segmentosComerciales.etiquetaDe(codigo);
   }
 
   factory TarifarioDto.fromJson(Map<String, dynamic> json) => TarifarioDto(
@@ -88,10 +91,8 @@ class TarifarioDto {
         nombre: json['nombre'] as String,
         proveedorId: json['proveedorId'] as String,
         cuentaId: json['cuentaId'] as String,
-        clienteFinalId: json['clienteFinalId'] as String?,
-        usuarioAgrupadorId: json['usuarioAgrupadorId'] as String?,
+        segmento: json['segmento'] as String?,
         esPredeterminado: json['esPredeterminado'] as bool,
-        esMostrador: json['esMostrador'] as bool,
         activo: json['activo'] as bool,
         vigenciaInicio: DateTime.parse(json['vigenciaInicio'] as String),
         vigenciaFin: json['vigenciaFin'] == null ? null : DateTime.parse(json['vigenciaFin'] as String),

@@ -161,7 +161,7 @@ class _CobranzaPageState extends ConsumerState<CobranzaPage> with SingleTickerPr
       margin: const EdgeInsets.only(bottom: 10),
       child: ListTile(
         leading: CircleAvatar(
-          backgroundColor: Theme.of(context).colorScheme.error.withOpacity(0.15),
+          backgroundColor: Theme.of(context).colorScheme.error.withValues(alpha: 0.15),
           child: Icon(Icons.warning_amber_outlined, color: Theme.of(context).colorScheme.error),
         ),
         title: Text(saldo.razonSocial),
@@ -220,7 +220,7 @@ class _CobranzaPageState extends ConsumerState<CobranzaPage> with SingleTickerPr
           backgroundColor: (gestion.resultado == ResultadoGestionCobranza.pagado
                   ? Colors.green
                   : (gestion.resultado == ResultadoGestionCobranza.disputa ? Theme.of(context).colorScheme.error : Colors.orange))
-              .withOpacity(0.15),
+              .withValues(alpha: 0.15),
         ),
       ),
     );

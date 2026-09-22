@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/network/api_exception.dart';
 import '../core/network/dio_client.dart';
+import '../models/cliente_final.dart';
 import '../models/usuario.dart';
 
 class RegistrarEnMiGrupoRequest {
@@ -178,8 +179,19 @@ class UsuariosService {
 
   /// Catálogo general (Administrador, Vendedor, Mostrador — nunca Invitado)
   /// para la pantalla "Usuarios": admite buscar por nombre/email y filtrar
-  /// por rol o por estado activo/inactivo (ver UsuariosController.ListarUsuarios).
-  Future<List<UsuarioDto>> listarUsuarios({String? busqueda, RolUsuario? rol, bool? activo}) async {
+  /// por rol, estado activo/inactivo, origen del alta, rango de fecha de
+  /// alta (ambos inclusivos por día), si está ligado a un vendedor y si el
+  /// correo está confirmado (ver UsuariosController.ListarUsuarios).
+  Future<List<UsuarioDto>> listarUsuarios({
+    String? busqueda,
+    RolUsuario? rol,
+    bool? activo,
+    OrigenAlta? origen,
+    DateTime? fechaAltaDesde,
+    DateTime? fechaAltaHasta,
+    bool? vinculadoAVendedor,
+    bool? emailConfirmado,
+  }) async {
     try {
       final respuesta = await _dio.get<List<dynamic>>(
         '/usuarios',
@@ -187,6 +199,11 @@ class UsuariosService {
           if (busqueda != null && busqueda.isNotEmpty) 'busqueda': busqueda,
           if (rol != null) 'rol': rol.toJson(),
           if (activo != null) 'activo': activo,
+          if (origen != null) 'origen': origen.toJson(),
+          if (fechaAltaDesde != null) 'fechaAltaDesde': fechaAltaDesde.toIso8601String(),
+          if (fechaAltaHasta != null) 'fechaAltaHasta': fechaAltaHasta.toIso8601String(),
+          if (vinculadoAVendedor != null) 'vinculadoAVendedor': vinculadoAVendedor,
+          if (emailConfirmado != null) 'emailConfirmado': emailConfirmado,
         },
       );
       return respuesta.data!.map((e) => UsuarioDto.fromJson(e as Map<String, dynamic>)).toList();
@@ -289,6 +306,21 @@ class UsuariosService {
   Future<void> establecerPuedeRegistrarUsuarios(String usuarioId, bool puede) async {
     try {
       await _dio.post<void>('/usuarios/$usuarioId/puede-registrar-usuarios', data: {'puede': puede});
+    } on DioException catch (e) {
+      throw mapearErrorDio(e);
+    }
+  }
+
+  /// Fija (o quita, con null) el segmento que se precaptura al abrir "Nuevo
+  /// cliente" en el Cotizador para este vendedor — solo válido para un
+  /// usuario con rol Vendedor (ver UsuariosController.EstablecerSegmentoPorDefecto
+  /// y Usuario.EstablecerSegmentoPorDefecto en el backend).
+  Future<void> establecerSegmentoPorDefecto(String usuarioId, Segmento? segmento) async {
+    try {
+      await _dio.post<void>(
+        '/usuarios/$usuarioId/segmento-por-defecto',
+        data: {'segmento': segmento},
+      );
     } on DioException catch (e) {
       throw mapearErrorDio(e);
     }

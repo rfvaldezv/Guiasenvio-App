@@ -54,10 +54,12 @@ class _ClienteBuscadorFieldState extends ConsumerState<ClienteBuscadorField> {
   }
 
   void _onCambio(String texto) {
-    if (_elegido != null) setState(() {
-      _elegido = null;
-      widget.onSeleccionado(null);
-    });
+    if (_elegido != null) {
+      setState(() {
+        _elegido = null;
+        widget.onSeleccionado(null);
+      });
+    }
 
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 350), () => _buscar(texto));

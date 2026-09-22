@@ -2,6 +2,8 @@
 // records de GuiasEnvio.Application/*/*.Dto.cs (igual que hacía types.ts en
 // el frontend React original).
 
+import 'cliente_final.dart' show Segmento;
+
 enum RolUsuario { administrador, vendedor, mostrador, invitado, soporte, agente, administrativo }
 
 /// Física o moral (empresa) — determina qué campos son obligatorios en el
@@ -150,6 +152,40 @@ extension EstadoReferidoJson on EstadoReferido {
       };
 }
 
+/// Cómo entró originalmente un usuario a la plataforma (ver
+/// Usuario.Origen/Domain.Common.OrigenAlta en el backend) — se fija una
+/// sola vez en el alta y nunca cambia después, ni siquiera si más adelante
+/// se le reasigna a otro vendedor o se le corrige el rol: es historia, no
+/// estado actual. El mismo enum se reutiliza en ClienteFinal.Origen.
+enum OrigenAlta { desconocido, sistema, altaPorAdministrador, altaPorVendedor, autoRegistro }
+
+OrigenAlta origenAltaFromJson(String valor) => switch (valor) {
+      'Desconocido' => OrigenAlta.desconocido,
+      'Sistema' => OrigenAlta.sistema,
+      'AltaPorAdministrador' => OrigenAlta.altaPorAdministrador,
+      'AltaPorVendedor' => OrigenAlta.altaPorVendedor,
+      'AutoRegistro' => OrigenAlta.autoRegistro,
+      _ => throw ArgumentError('OrigenAlta desconocido: $valor'),
+    };
+
+extension OrigenAltaJson on OrigenAlta {
+  String toJson() => switch (this) {
+        OrigenAlta.desconocido => 'Desconocido',
+        OrigenAlta.sistema => 'Sistema',
+        OrigenAlta.altaPorAdministrador => 'AltaPorAdministrador',
+        OrigenAlta.altaPorVendedor => 'AltaPorVendedor',
+        OrigenAlta.autoRegistro => 'AutoRegistro',
+      };
+
+  String get etiqueta => switch (this) {
+        OrigenAlta.desconocido => 'Desconocido',
+        OrigenAlta.sistema => 'Sistema',
+        OrigenAlta.altaPorAdministrador => 'Alta por administrador',
+        OrigenAlta.altaPorVendedor => 'Alta por vendedor',
+        OrigenAlta.autoRegistro => 'Auto-registro',
+      };
+}
+
 class UsuarioDto {
   const UsuarioDto({
     required this.id,
@@ -165,10 +201,13 @@ class UsuarioDto {
     this.puedeRegistrarUsuarios = false,
     required this.emailConfirmado,
     required this.permisosAdministrativos,
+    required this.origen,
+    required this.fechaCreacion,
     this.referidoPorVendedorId,
     this.tipoBonoReferido,
     this.montoBonoReferido,
     this.estadoReferido,
+    this.segmentoPorDefecto,
   });
 
   final String id;
@@ -208,6 +247,13 @@ class UsuarioDto {
   /// [RolUsuario.administrativo]; siempre vacío para cualquier otro rol.
   final List<PermisoAdministrativo> permisosAdministrativos;
 
+  /// Cómo entró originalmente este usuario a la plataforma — ver [OrigenAlta].
+  final OrigenAlta origen;
+
+  /// Cuándo se dio de alta este usuario (ver Usuario.FechaCreacion en el
+  /// backend) — se fija una sola vez y nunca cambia después.
+  final DateTime fechaCreacion;
+
   /// Id del vendedor que lo recomendó (ver Usuario.ReferidoPorVendedorId) —
   /// solo tiene sentido cuando [rol] es Vendedor; null si nadie lo recomendó.
   final String? referidoPorVendedorId;
@@ -224,6 +270,15 @@ class UsuarioDto {
   /// Estado de aprobación de la recomendación — solo mientras es Aprobada
   /// se calcula el bono en cada guía que venda este vendedor.
   final EstadoReferido? estadoReferido;
+
+  /// Segmento que se precaptura al abrir "Nuevo cliente" en el Cotizador
+  /// para este vendedor — solo tiene sentido cuando [rol] es Vendedor; null
+  /// si no se configuró (ver Usuario.EstablecerSegmentoPorDefecto). No
+  /// implica que este vendedor cotice con ese segmento: eso lo resuelve la
+  /// app en el momento (ver cotizador_page.dart). Código del catálogo
+  /// administrable (ver SegmentoComercialDto) — resuelve su nombre contra
+  /// ese catálogo, no contra un enum fijo.
+  final Segmento? segmentoPorDefecto;
 
   factory UsuarioDto.fromJson(Map<String, dynamic> json) => UsuarioDto(
         id: json['id'] as String,
@@ -243,6 +298,8 @@ class UsuarioDto {
                 ?.map((e) => permisoAdministrativoFromJson(e as String))
                 .toList() ??
             const [],
+        origen: origenAltaFromJson(json['origen'] as String),
+        fechaCreacion: DateTime.parse(json['fechaCreacion'] as String),
         referidoPorVendedorId: json['referidoPorVendedorId'] as String?,
         tipoBonoReferido: json['tipoBonoReferido'] == null
             ? null
@@ -251,5 +308,6 @@ class UsuarioDto {
         estadoReferido: json['estadoReferido'] == null
             ? null
             : estadoReferidoFromJson(json['estadoReferido'] as String),
+        segmentoPorDefecto: json['segmentoPorDefecto'] as String?,
       );
 }

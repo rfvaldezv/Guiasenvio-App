@@ -233,7 +233,7 @@ class _ProveedoresPageState extends ConsumerState<ProveedoresPage> {
                     Chip(
                       label: Text(proveedor.activo ? 'Activo' : 'Inactivo'),
                       backgroundColor:
-                          (proveedor.activo ? Colors.green : Theme.of(context).colorScheme.error).withOpacity(0.15),
+                          (proveedor.activo ? Colors.green : Theme.of(context).colorScheme.error).withValues(alpha: 0.15),
                       labelStyle:
                           TextStyle(color: proveedor.activo ? Colors.green : Theme.of(context).colorScheme.error),
                       visualDensity: VisualDensity.compact,
@@ -311,7 +311,7 @@ class _ProveedoresPageState extends ConsumerState<ProveedoresPage> {
           ),
           Chip(
             label: Text(cuenta.activa ? 'Activa' : 'Inactiva'),
-            backgroundColor: (cuenta.activa ? Colors.green : Theme.of(context).colorScheme.error).withOpacity(0.15),
+            backgroundColor: (cuenta.activa ? Colors.green : Theme.of(context).colorScheme.error).withValues(alpha: 0.15),
             labelStyle: TextStyle(color: cuenta.activa ? Colors.green : Theme.of(context).colorScheme.error),
             visualDensity: VisualDensity.compact,
           ),
@@ -319,7 +319,7 @@ class _ProveedoresPageState extends ConsumerState<ProveedoresPage> {
           Chip(
             label: Text(cuenta.tieneCredenciales ? 'Credenciales configuradas' : 'Credenciales pendientes'),
             backgroundColor:
-                (cuenta.tieneCredenciales ? Colors.green : Colors.orange).withOpacity(0.15),
+                (cuenta.tieneCredenciales ? Colors.green : Colors.orange).withValues(alpha: 0.15),
             labelStyle: TextStyle(color: cuenta.tieneCredenciales ? Colors.green : Colors.orange),
             visualDensity: VisualDensity.compact,
           ),

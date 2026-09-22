@@ -342,7 +342,7 @@ class _ComisionesPageState extends ConsumerState<ComisionesPage> with SingleTick
                 ),
                 Chip(
                   label: Text(comision.estado.etiqueta),
-                  backgroundColor: colorEstado.withOpacity(0.15),
+                  backgroundColor: colorEstado.withValues(alpha: 0.15),
                   labelStyle: TextStyle(color: colorEstado),
                   visualDensity: VisualDensity.compact,
                 ),
@@ -445,7 +445,7 @@ class _ComisionesPageState extends ConsumerState<ComisionesPage> with SingleTick
             ),
             Chip(
               label: Text(regla.activa ? 'Activa' : 'Inactiva'),
-              backgroundColor: (regla.activa ? Colors.green : Theme.of(context).colorScheme.error).withOpacity(0.15),
+              backgroundColor: (regla.activa ? Colors.green : Theme.of(context).colorScheme.error).withValues(alpha: 0.15),
               labelStyle: TextStyle(color: regla.activa ? Colors.green : Theme.of(context).colorScheme.error),
               visualDensity: VisualDensity.compact,
             ),

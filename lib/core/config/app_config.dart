@@ -60,4 +60,29 @@ class AppConfig {
   /// Openpay.ModoPrueba del lado del backend (appsettings), o un cargo
   /// hecho en el modo equivocado no va a encontrar la tarjeta/cliente.
   static const bool openpaySandbox = bool.fromEnvironment('OPENPAY_SANDBOX', defaultValue: true);
+
+  /// Corrección (2026-09-12): DEBE ser idéntica a
+  /// OpenpaySettings.RedirectUrlConfirmacion3ds en el backend
+  /// (GuiasEnvio.Infrastructure/Pagos/Openpay/OpenpaySettings.cs). Antes
+  /// apuntaba a una URL sin extensión que nunca existió de verdad en el
+  /// servidor ("no hace falta que exista, se intercepta antes" — cierto en
+  /// Android/iOS/Windows, donde el WebView nativo SÍ puede interceptar
+  /// cualquier navegación entre dominios con shouldOverrideUrlLoading, sin
+  /// importar el origen). Pero en Flutter WEB, `flutter_inappwebview` arma
+  /// el WebView como un <iframe>, y ahí la política de mismo origen del
+  /// navegador impide leer/interceptar su navegación mientras muestra el
+  /// dominio del banco/Openpay — por eso en Web el reto SÍ llegaba a
+  /// navegar de verdad hasta esta URL de retorno, y como no existía
+  /// ninguna página real ahí, el servidor regresaba 404 en vez de
+  /// cerrarse el WebView (mismo síntoma exacto, ya resuelto antes, que
+  /// tenía TarjetaOpenpayWebView con window.postMessage — ver
+  /// web_message_bridge_web.dart). Ahora SÍ existe una página real en esta
+  /// ruta (ver web/openpay-3ds-retorno.html): cuando el navegador
+  /// finalmente aterriza en ella (ya en el mismo origen que la app, sin
+  /// importar qué pasó antes en el dominio del banco), esa página manda
+  /// window.parent.postMessage(...) — Desafio3dsWebView lo escucha con el
+  /// mismo WebMessageBridge que ya usa TarjetaOpenpayWebView. En
+  /// Android/iOS/Windows sigue funcionando igual que antes
+  /// (shouldOverrideUrlLoading intercepta antes de llegar aquí).
+  static const String openpayRedirectUrl3ds = 'https://app.guiasenvio.com/openpay-3ds-retorno.html';
 }

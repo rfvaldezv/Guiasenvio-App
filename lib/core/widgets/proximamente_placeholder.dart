@@ -23,7 +23,7 @@ class ProximamentePlaceholder extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icono, size: 56, color: Theme.of(context).colorScheme.primary.withOpacity(0.5)),
+            Icon(icono, size: 56, color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.5)),
             const SizedBox(height: 16),
             Text(titulo, style: Theme.of(context).textTheme.titleLarge, textAlign: TextAlign.center),
             const SizedBox(height: 8),

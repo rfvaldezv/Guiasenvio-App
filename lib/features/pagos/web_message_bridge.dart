@@ -6,5 +6,7 @@
 /// implementación vacía, porque ahí `flutter_inappwebview` ya resuelve
 /// esto por su cuenta. Ver web_message_bridge_web.dart para el porqué de
 /// todo esto.
+library;
+
 export 'web_message_bridge_stub.dart'
     if (dart.library.html) 'web_message_bridge_web.dart';

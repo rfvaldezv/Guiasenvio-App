@@ -5,15 +5,29 @@ import 'package:intl/intl.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/widgets/error_banner.dart';
 import '../../models/factura.dart';
+import '../../models/forma_pago.dart';
 import '../../services/facturas_service.dart';
+import 'buscar_facturas_tab.dart';
+import 'cobrar_factura_dialog.dart';
 import 'descargar_factura.dart';
 
 final _formatoMoneda = NumberFormat.currency(locale: 'es_MX', symbol: r'$');
 final _formatoFecha = DateFormat('d MMM y', 'es_MX');
 
+enum _VistaFactura { pendientes, emitidas, canceladas, buscar }
+
 /// Panel de Administrador: lista las facturas pendientes de emitir (tanto de
 /// consumo de cliente —"solicitar factura" desde Mis guías— como de comisión
 /// de vendedor) y permite timbrarlas ante el PAC (POST /api/facturas/{id}/emitir).
+/// "Canceladas" y "Buscar" (ver BuscarFacturasTab) son las únicas dos vistas
+/// que no vienen de listarPendientes()/listarEmitidas() — usan
+/// FacturasService.buscar(), la única forma de encontrar una factura ya
+/// Cancelada o fuera de las 100 más recientes emitidas. "Canceladas" es
+/// BuscarFacturasTab con el estado fijo a Cancelada (sin dropdown, busca
+/// sola al entrar); "Buscar" es el mismo widget libre. El pedido del usuario
+/// 2026-09-14 de que "Canceladas" apareciera junto a Pendientes/Emitidas en
+/// los filtros superiores (y no solo dentro de "Buscar") es lo que agregó
+/// esta pestaña — el mismo historial también vive en CancelacionesPage.
 class FacturasPage extends ConsumerStatefulWidget {
   const FacturasPage({super.key});
 
@@ -30,12 +44,12 @@ class _FacturasPageState extends ConsumerState<FacturasPage> {
 
   /// Antes de esto no había ninguna pantalla que mostrara facturas ya
   /// EMITIDAS (solo pendientes, arriba) — sin poder verlas, tampoco había
-  /// forma de llegar a cancelar ninguna desde la app. "Pendientes"/"Emitidas"
-  /// son dos vistas de la misma pantalla (ver [_vistaEmitidas]), no dos
+  /// forma de llegar a cancelar ninguna desde la app. "Pendientes"/"Emitidas"/
+  /// "Buscar" son tres vistas de la misma pantalla (ver [_vista]), no
   /// pantallas separadas, para no duplicar el layout de "Cerrar mes" arriba.
   List<FacturaDto> _emitidas = [];
   final Set<String> _cancelando = {};
-  bool _vistaEmitidas = false;
+  _VistaFactura _vista = _VistaFactura.pendientes;
 
   @override
   void initState() {
@@ -168,6 +182,29 @@ class _FacturasPageState extends ConsumerState<FacturasPage> {
     }
   }
 
+  /// Abre CobrarFacturaDialog (forma de pago + referencia) y, si se
+  /// confirma, registra el cobro (ver FacturasController.Cobrar). A
+  /// diferencia de _cancelar, no se quita de "Emitidas" — sigue siendo "lo
+  /// timbrado recientemente" (ver FacturaRepository.ListarEmitidasAsync),
+  /// solo se reemplaza en su lugar con el estado ya actualizado a Cobrada.
+  Future<void> _cobrar(FacturaDto factura) async {
+    final cobrada = await showDialog<FacturaDto>(
+      context: context,
+      builder: (_) => CobrarFacturaDialog(factura: factura),
+    );
+    if (cobrada == null) return;
+
+    if (mounted) {
+      setState(() {
+        final indice = _emitidas.indexWhere((f) => f.id == cobrada.id);
+        if (indice != -1) _emitidas[indice] = cobrada;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Factura folio ${cobrada.folio ?? cobrada.id.substring(0, 8)} marcada como cobrada.')),
+      );
+    }
+  }
+
   /// Cierre de mes: junta, por cada vendedor, todo lo que siga sin facturar
   /// (venta de mostrador y guías con cliente real pendiente) en una sola
   /// factura al Mostrador — ver FacturasService.cerrarMes. Pide confirmar
@@ -212,67 +249,102 @@ class _FacturasPageState extends ConsumerState<FacturasPage> {
     }
   }
 
+  /// "Cliente Fulano" / "Vendedor Fulano" — el backend ya resuelve
+  /// clienteNombre/vendedorNombre (ver FacturaDto), así que solo se cae al
+  /// Guid crudo si por lo que sea no vino resuelto (respuesta vieja en caché).
+  String _receptorFactura(FacturaDto factura) => factura.tipo == TipoFactura.consumoCliente
+      ? 'Cliente ${factura.clienteNombre ?? factura.clienteFinalId?.substring(0, 8) ?? '—'}'
+      : 'Vendedor ${factura.vendedorNombre ?? factura.vendedorId?.substring(0, 8) ?? '—'}';
+
   @override
   Widget build(BuildContext context) {
     if (_cargando) {
       return const Center(child: CircularProgressIndicator());
     }
 
-    return ListView(
-      padding: const EdgeInsets.all(16),
+    return Column(
       children: [
-        if (_mensajeError != null) ErrorBanner(mensaje: _mensajeError!),
-        Align(
-          alignment: Alignment.centerRight,
-          child: OutlinedButton.icon(
-            onPressed: _cerrandoMes ? null : _cerrarMes,
-            icon: _cerrandoMes
-                ? const SizedBox(height: 16, width: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                : const Icon(Icons.event_repeat_outlined, size: 18),
-            label: const Text('Cerrar mes'),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+          child: Column(
+            children: [
+              if (_mensajeError != null) ...[ErrorBanner(mensaje: _mensajeError!), const SizedBox(height: 12)],
+              Align(
+                alignment: Alignment.centerRight,
+                child: OutlinedButton.icon(
+                  onPressed: _cerrandoMes ? null : _cerrarMes,
+                  icon: _cerrandoMes
+                      ? const SizedBox(height: 16, width: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.event_repeat_outlined, size: 18),
+                  label: const Text('Cerrar mes'),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                children: [
+                  ChoiceChip(
+                    label: Text('Pendientes (${_pendientes.length})'),
+                    selected: _vista == _VistaFactura.pendientes,
+                    onSelected: (_) => setState(() => _vista = _VistaFactura.pendientes),
+                  ),
+                  ChoiceChip(
+                    label: Text('Emitidas (${_emitidas.length})'),
+                    selected: _vista == _VistaFactura.emitidas,
+                    onSelected: (_) => setState(() => _vista = _VistaFactura.emitidas),
+                  ),
+                  ChoiceChip(
+                    label: const Text('Canceladas'),
+                    selected: _vista == _VistaFactura.canceladas,
+                    onSelected: (_) => setState(() => _vista = _VistaFactura.canceladas),
+                  ),
+                  ChoiceChip(
+                    label: const Text('Buscar'),
+                    selected: _vista == _VistaFactura.buscar,
+                    onSelected: (_) => setState(() => _vista = _VistaFactura.buscar),
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
-        const SizedBox(height: 12),
-        Wrap(
-          spacing: 8,
-          children: [
-            ChoiceChip(
-              label: Text('Pendientes (${_pendientes.length})'),
-              selected: !_vistaEmitidas,
-              onSelected: (_) => setState(() => _vistaEmitidas = false),
-            ),
-            ChoiceChip(
-              label: Text('Emitidas (${_emitidas.length})'),
-              selected: _vistaEmitidas,
-              onSelected: (_) => setState(() => _vistaEmitidas = true),
-            ),
-          ],
+        Expanded(
+          child: switch (_vista) {
+            _VistaFactura.buscar => BuscarFacturasTab(onAccionRealizada: _cargar),
+            _VistaFactura.canceladas => const BuscarFacturasTab(estadoFijo: EstadoFactura.cancelada),
+            _VistaFactura.emitidas => ListView(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                children: [
+                  if (_emitidas.isEmpty && _mensajeError == null)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 32),
+                      child: Center(child: Text('Todavía no hay facturas emitidas.')),
+                    )
+                  else
+                    for (final factura in _emitidas) _tarjetaFacturaEmitida(context, factura),
+                ],
+              ),
+            _VistaFactura.pendientes => ListView(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                children: [
+                  if (_pendientes.isEmpty && _mensajeError == null)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 32),
+                      child: Center(child: Text('No hay facturas pendientes de emitir.')),
+                    )
+                  else
+                    for (final factura in _pendientes) _tarjetaFactura(context, factura),
+                ],
+              ),
+          },
         ),
-        const SizedBox(height: 12),
-        if (_vistaEmitidas)
-          if (_emitidas.isEmpty && _mensajeError == null)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 32),
-              child: Center(child: Text('Todavía no hay facturas emitidas.')),
-            )
-          else
-            for (final factura in _emitidas) _tarjetaFacturaEmitida(context, factura)
-        else if (_pendientes.isEmpty && _mensajeError == null)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 32),
-            child: Center(child: Text('No hay facturas pendientes de emitir.')),
-          )
-        else
-          for (final factura in _pendientes) _tarjetaFactura(context, factura),
       ],
     );
   }
 
   Widget _tarjetaFactura(BuildContext context, FacturaDto factura) {
     final emitiendo = _emitiendo.contains(factura.id);
-    final receptor = factura.tipo == TipoFactura.consumoCliente
-        ? 'Cliente ${factura.clienteFinalId?.substring(0, 8)}'
-        : 'Vendedor ${factura.vendedorId?.substring(0, 8)}';
+    final receptor = _receptorFactura(factura);
 
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
@@ -334,9 +406,8 @@ class _FacturasPageState extends ConsumerState<FacturasPage> {
 
   Widget _tarjetaFacturaEmitida(BuildContext context, FacturaDto factura) {
     final cancelando = _cancelando.contains(factura.id);
-    final receptor = factura.tipo == TipoFactura.consumoCliente
-        ? 'Cliente ${factura.clienteFinalId?.substring(0, 8)}'
-        : 'Vendedor ${factura.vendedorId?.substring(0, 8)}';
+    final receptor = _receptorFactura(factura);
+    final cobrada = factura.estado == EstadoFactura.cobrada;
 
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
@@ -350,6 +421,15 @@ class _FacturasPageState extends ConsumerState<FacturasPage> {
                 Expanded(
                   child: Text('Folio ${factura.folio ?? '—'} · $receptor', style: Theme.of(context).textTheme.titleMedium),
                 ),
+                if (cobrada) ...[
+                  Chip(
+                    label: const Text('Cobrada'),
+                    backgroundColor: Theme.of(context).colorScheme.primary.withValues(alpha: 0.15),
+                    labelStyle: TextStyle(color: Theme.of(context).colorScheme.primary),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  const SizedBox(width: 6),
+                ],
                 Chip(
                   label: Text(factura.tipo.etiqueta),
                   visualDensity: VisualDensity.compact,
@@ -367,22 +447,43 @@ class _FacturasPageState extends ConsumerState<FacturasPage> {
               factura.fechaEmision == null ? '' : 'Emitida el ${_formatoFecha.format(factura.fechaEmision!)}',
               style: Theme.of(context).textTheme.bodySmall,
             ),
+            if (cobrada && factura.fechaCobro != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  'Cobrada ${_formatoFecha.format(factura.fechaCobro!)}'
+                  '${factura.formaPagoCobro != null ? ' · ${factura.formaPagoCobro!.etiqueta}' : ''}'
+                  '${factura.referenciaCobro != null ? ' · ref. ${factura.referenciaCobro}' : ''}',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
             const SizedBox(height: 8),
             Text(
               'Total ${_formatoMoneda.format(factura.total)}',
               style: Theme.of(context).textTheme.titleSmall,
             ),
             const SizedBox(height: 12),
-            Align(
-              alignment: Alignment.centerRight,
-              child: OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
-                onPressed: cancelando ? null : () => _cancelar(factura),
-                icon: cancelando
-                    ? const SizedBox(height: 16, width: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                    : const Icon(Icons.cancel_outlined, size: 18),
-                label: const Text('Cancelar'),
-              ),
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                if (!cobrada)
+                  FilledButton.icon(
+                    onPressed: () => _cobrar(factura),
+                    icon: const Icon(Icons.paid_outlined, size: 18),
+                    label: const Text('Cobrar'),
+                  ),
+                if (!cobrada)
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
+                    onPressed: cancelando ? null : () => _cancelar(factura),
+                    icon: cancelando
+                        ? const SizedBox(height: 16, width: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.cancel_outlined, size: 18),
+                    label: const Text('Cancelar'),
+                  ),
+              ],
             ),
           ],
         ),

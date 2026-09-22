@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Confirmando pago…</title>
+  <style>
+    body {
+      font-family: sans-serif;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+      margin: 0;
+      color: #1a1a1a;
+    }
+  </style>
+</head>
+<body>
+  <p>Confirmando tu pago, un momento…</p>
+  <script>
+    // Página de retorno del reto de 3D Secure (Openpay) — ver el comentario
+    // en AppConfig.openpayRedirectUrl3ds / OpenpaySettings.RedirectUrlConfirmacion3ds
+    // para el porqué de esta página en Flutter Web (Desafio3dsWebView, mismo
+    // patrón de window.postMessage que ya usa tokenizar_tarjeta.html).
+    //
+    // No se confía en el "?id=" de la URL para el resultado real del cobro
+    // (podría manipularse del lado cliente) — solo se reenvía como dato
+    // informativo; quien recibe este mensaje SIEMPRE debe volver a
+    // preguntarle a Openpay el estatus real (ver
+    // ConfirmarPago3dsYGenerarGuiaCommand / GuiasService.confirmarPago3ds).
+    (function () {
+      var params = new URLSearchParams(window.location.search);
+      var id = params.get('id');
+      var mensaje = JSON.stringify({ ok: true, tipo: 'openpay3ds', cargoId: id });
+      if (window.parent) {
+        window.parent.postMessage(mensaje, '*');
+      }
+    })();
+  </script>
+</body>
+</html>

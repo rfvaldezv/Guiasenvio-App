@@ -1,15 +1,16 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../features/admin/comisiones_page.dart';
+import '../../features/admin/conciliacion_bancaria_page.dart';
 import '../../features/admin/conciliaciones_page.dart';
 import '../../features/admin/empresa_page.dart';
 import '../../features/admin/facturas_page.dart';
 import '../../features/admin/llaves_api_page.dart';
 import '../../features/admin/pagos_page.dart';
 import '../../features/admin/proveedores_page.dart';
+import '../../features/admin/segmentos_comerciales_page.dart';
 import '../../features/admin/tarifarios_page.dart';
 import '../../features/admin/usuarios_page.dart';
 import '../../features/admin/vendedores_page.dart';
@@ -17,6 +18,7 @@ import '../../features/admin_delegado/cobranza_page.dart';
 import '../../features/admin_delegado/ingresos_page.dart';
 import '../../features/admin_delegado/proveedores_gasto_page.dart';
 import '../../features/auth/login_page.dart';
+import '../../features/cancelaciones/cancelaciones_page.dart';
 import '../../features/clientes/clientes_page.dart';
 import '../../features/auth/splash_page.dart';
 import '../../features/cotizaciones/mis_cotizaciones_page.dart';
@@ -133,6 +135,14 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         return '/cotizador';
       }
 
+      // Cancelaciones (bandeja de solicitudes + historial de guías/facturas
+      // canceladas, ver CancelacionesPage) — mismo criterio de acceso que
+      // Soporte: Administrador o Soporte, cualquier otro rebota al Cotizador.
+      final esRutaCancelaciones = state.matchedLocation.startsWith('/cancelaciones');
+      if (esRutaCancelaciones && !(sesion.esAdministrador || sesion.esSoporte)) {
+        return '/cotizador';
+      }
+
       // La cuenta Invitado es compartida por cualquiera que entre así (ver
       // ObtenerOCrearUsuarioInvitadoCommand en el backend): "Mis
       // cotizaciones"/"Mis guías" mezclarían el historial de distintos
@@ -148,7 +158,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       // "Mi perfil" es la única excepción: como cualquier otro rol real
       // (a diferencia de Invitado, cuenta compartida sin dueño), Soporte
       // también necesita poder cambiar su propia contraseña/datos.
-      if (sesion.esSoporte && !esRutaSoporte && state.matchedLocation != '/perfil') {
+      if (sesion.esSoporte && !esRutaSoporte && !esRutaCancelaciones && state.matchedLocation != '/perfil') {
         return '/soporte/guias';
       }
 
@@ -181,6 +191,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/cotizaciones', builder: (context, state) => const MisCotizacionesPage()),
           GoRoute(path: '/guias', builder: (context, state) => const MisGuiasPage()),
           GoRoute(path: '/soporte/guias', builder: (context, state) => const SoporteGuiasPage()),
+          GoRoute(path: '/cancelaciones', builder: (context, state) => const CancelacionesPage()),
           GoRoute(path: '/equipo', builder: (context, state) => const MiEquipoPage()),
           GoRoute(path: '/clientes', builder: (context, state) => const ClientesPage()),
           GoRoute(path: '/perfil', builder: (context, state) => const PerfilPage()),
@@ -189,11 +200,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/admin/dashboard', builder: (context, state) => const AdminDashboardPage()),
           GoRoute(path: '/admin/usuarios', builder: (context, state) => const UsuariosPage()),
           GoRoute(path: '/admin/vendedores', builder: (context, state) => const VendedoresPage()),
+          GoRoute(path: '/admin/segmentos-comerciales', builder: (context, state) => const SegmentosComercialesPage()),
           GoRoute(path: '/admin/proveedores', builder: (context, state) => const ProveedoresPage()),
           GoRoute(path: '/admin/tarifarios', builder: (context, state) => const TarifariosPage()),
           GoRoute(path: '/admin/comisiones', builder: (context, state) => const ComisionesPage()),
           GoRoute(path: '/admin/facturas', builder: (context, state) => const FacturasPage()),
           GoRoute(path: '/admin/conciliaciones', builder: (context, state) => const ConciliacionesPage()),
+          GoRoute(path: '/admin/conciliacion-bancaria', builder: (context, state) => const ConciliacionBancariaPage()),
           GoRoute(path: '/admin/pagos', builder: (context, state) => const PagosPage()),
           GoRoute(path: '/admin/llaves-api', builder: (context, state) => const LlavesApiPage()),
           GoRoute(path: '/admin/empresa', builder: (context, state) => const EmpresaPage()),

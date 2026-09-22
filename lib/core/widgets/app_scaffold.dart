@@ -69,11 +69,24 @@ const _enlacesSoporte = [
   _EnlaceNav('/soporte/guias', 'Soporte de guías', Icons.support_agent_outlined),
 ];
 
+// Bandeja centralizada de cancelaciones (solicitudes pendientes + historial
+// de guías/facturas ya canceladas, ver CancelacionesPage) — sección PROPIA
+// del Drawer, no anidada dentro de "Soporte" ni "Administración", por pedido
+// explícito del usuario 2026-09-14: antes las solicitudes quedaban
+// escondidas como una pestaña más de "Soporte de guías". Mismo criterio de
+// visibilidad que _enlacesSoporte (Soporte y Administrador).
+const _enlacesCancelaciones = [
+  _EnlaceNav('/cancelaciones', 'Cancelaciones', Icons.cancel_outlined),
+];
+
 const _enlacesAdmin = [
   _EnlaceNav('/admin/dashboard', 'Dashboard', Icons.dashboard_outlined),
   _EnlaceNav('/admin/empresa', 'Datos de la empresa', Icons.business_outlined),
   _EnlaceNav('/admin/usuarios', 'Usuarios', Icons.person_add_alt_1_outlined),
   _EnlaceNav('/admin/vendedores', 'Vendedores', Icons.groups_outlined),
+  // Catálogo administrable de segmentos comerciales (ver SegmentoComercial
+  // en el backend) — reemplaza al viejo enum Segmento fijo en código.
+  _EnlaceNav('/admin/segmentos-comerciales', 'Segmentos comerciales', Icons.sell_outlined),
   // A diferencia del resto de esta lista, ClientesPage elige por su cuenta
   // qué mostrarle a Administrador (selector de vendedor primero — ver
   // ClientesPage._ClientesAdmin) en vez de una pantalla de administración
@@ -84,8 +97,9 @@ const _enlacesAdmin = [
   _EnlaceNav('/admin/tarifarios', 'Tarifarios', Icons.price_change_outlined),
   _EnlaceNav('/admin/comisiones', 'Comisiones', Icons.percent),
   _EnlaceNav('/admin/facturas', 'Facturación', Icons.receipt_long_outlined),
-  _EnlaceNav('/admin/conciliaciones', 'Conciliación', Icons.fact_check_outlined),
-  _EnlaceNav('/admin/pagos', 'Cuenta corriente', Icons.account_balance_wallet_outlined),
+  _EnlaceNav('/admin/conciliaciones', 'Auditoría Proveedor', Icons.fact_check_outlined),
+  _EnlaceNav('/admin/pagos', 'Crédito y Prepago', Icons.account_balance_wallet_outlined),
+  _EnlaceNav('/admin/conciliacion-bancaria', 'Conciliación de movimientos', Icons.account_balance_outlined),
   _EnlaceNav('/admin/llaves-api', 'Llaves API', Icons.vpn_key_outlined),
 ];
 
@@ -133,14 +147,21 @@ class AppScaffold extends ConsumerWidget {
     final enlacesBase = switch (sesion) {
       null => _enlacesBase,
       _ when sesion.esInvitado => _enlacesInvitado,
-      _ when sesion.esSoporte => _enlacesSoporte,
+      _ when sesion.esSoporte => [..._enlacesSoporte, ..._enlacesCancelaciones],
       _ when sesion.esAdministrativo => _enlacesModulosDelegados(sesion),
       _ when sesion.rol == RolUsuario.vendedor => _enlacesVendedor(sesion),
       _ when sesion.esAgente || sesion.esMostrador => _enlacesAgenteMostrador,
       _ => _enlacesBase,
     };
     final enlaces = sesion?.esAdministrador == true
-        ? [...enlacesBase, ..._enlacesSoporte, ..._enlacesAdmin, ..._enlacesModulosDelegados(sesion!), ..._enlacesReportes]
+        ? [
+            ...enlacesBase,
+            ..._enlacesSoporte,
+            ..._enlacesCancelaciones,
+            ..._enlacesAdmin,
+            ..._enlacesModulosDelegados(sesion!),
+            ..._enlacesReportes,
+          ]
         : enlacesBase;
 
     Widget construirTitulo() {
@@ -221,6 +242,12 @@ class AppScaffold extends ConsumerWidget {
                   child: Text('Soporte', style: TextStyle(fontWeight: FontWeight.bold)),
                 ),
                 for (final enlace in _enlacesSoporte) _itemNav(context, enlace, rutaActual),
+                const Divider(),
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(16, 8, 16, 4),
+                  child: Text('Cancelaciones', style: TextStyle(fontWeight: FontWeight.bold)),
+                ),
+                for (final enlace in _enlacesCancelaciones) _itemNav(context, enlace, rutaActual),
                 const Divider(),
                 const Padding(
                   padding: EdgeInsets.fromLTRB(16, 8, 16, 4),

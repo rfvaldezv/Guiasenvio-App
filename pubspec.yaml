@@ -1,7 +1,7 @@
 name: guias_envio_app
 description: Cliente Flutter de la plataforma Guías de Envío (cotizador, guías, comisiones, facturación, conciliación y cuenta corriente).
 publish_to: 'none'
-version: 0.1.0+1
+version: 0.1.0+2
 
 environment:
   sdk: '>=3.3.0 <4.0.0'
@@ -102,6 +102,7 @@ dependencies:
   # ProveedoresGastoService.registrarSoporte). Cubre las 5 plataformas del
   # proyecto sin dependencias nativas adicionales que instalar.
   file_picker: ^8.1.2
+  shared_preferences: ^2.5.5
 
 dev_dependencies:
   flutter_test:

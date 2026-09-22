@@ -5,8 +5,10 @@ import 'package:intl/intl.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/widgets/error_banner.dart';
 import '../../models/proveedor.dart';
+import '../../models/segmento_comercial.dart';
 import '../../models/tarifario.dart';
 import '../../services/proveedores_service.dart';
+import '../../services/segmentos_comerciales_service.dart';
 import '../../services/tarifarios_service.dart';
 import 'crear_tarifario_dialog.dart';
 import 'editar_tarifario_dialog.dart';
@@ -190,6 +192,9 @@ class _TarifariosPageState extends ConsumerState<TarifariosPage> {
 
   @override
   Widget build(BuildContext context) {
+    // Catálogo administrable (ver segmentosComercialesProvider) — para
+    // mostrar el nombre del segmento de cada tarifario.
+    final segmentosComerciales = ref.watch(segmentosComercialesProvider).valueOrNull ?? const <SegmentoComercialDto>[];
     return Scaffold(
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
@@ -239,7 +244,7 @@ class _TarifariosPageState extends ConsumerState<TarifariosPage> {
                 child: Center(child: Text('Esta cuenta todavía no tiene tarifarios.')),
               )
             else
-              for (final tarifario in _tarifarios) _tarjetaTarifario(context, tarifario),
+              for (final tarifario in _tarifarios) _tarjetaTarifario(context, tarifario, segmentosComerciales),
           ],
         ],
       ),
@@ -253,7 +258,8 @@ class _TarifariosPageState extends ConsumerState<TarifariosPage> {
     );
   }
 
-  Widget _tarjetaTarifario(BuildContext context, TarifarioDto tarifario) {
+  Widget _tarjetaTarifario(
+      BuildContext context, TarifarioDto tarifario, List<SegmentoComercialDto> segmentosComerciales) {
     final procesando = _procesando.contains(tarifario.id);
 
     return Card(
@@ -286,12 +292,12 @@ class _TarifariosPageState extends ConsumerState<TarifariosPage> {
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    Chip(label: Text(tarifario.etiquetaTipo), visualDensity: VisualDensity.compact),
+                    Chip(label: Text(tarifario.etiquetaTipo(segmentosComerciales)), visualDensity: VisualDensity.compact),
                     const SizedBox(height: 4),
                     Chip(
                       label: Text(tarifario.activo ? 'Activo' : 'Inactivo'),
                       backgroundColor:
-                          (tarifario.activo ? Colors.green : Theme.of(context).colorScheme.error).withOpacity(0.15),
+                          (tarifario.activo ? Colors.green : Theme.of(context).colorScheme.error).withValues(alpha: 0.15),
                       labelStyle:
                           TextStyle(color: tarifario.activo ? Colors.green : Theme.of(context).colorScheme.error),
                       visualDensity: VisualDensity.compact,

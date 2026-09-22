@@ -1,9 +1,31 @@
+﻿import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
-/// Envoltura sobre flutter_secure_storage para persistir el JWT y los datos
-/// mínimos de sesión entre reinicios de la app (equivalente a los
-/// localStorage.setItem('guiasEnvio.token'/'guiasEnvio.sesion') del frontend
-/// React original).
+/// Envoltura sobre flutter_secure_storage (nativo/desktop) o SharedPreferences
+/// (Flutter Web) para persistir el JWT y los datos mínimos de sesión entre
+/// reinicios de la app (equivalente a los localStorage.setItem
+/// ('guiasEnvio.token'/'guiasEnvio.sesion') del frontend React original).
+///
+/// CORRECCIÓN (2026-09-20): en Flutter Web, flutter_secure_storage cifra
+/// usando el Web Crypto API del navegador (`window.crypto.subtle`), que el
+/// propio navegador solo expone en un "contexto seguro" (HTTPS o localhost).
+/// Servido por HTTP plano (como app-test.guiasenvio.com hoy, todavía sin
+/// certificado), `crypto.subtle` viene `undefined` y cualquier lectura o
+/// escritura truena con "Null check operator used on null value" apenas
+/// arranca la app — antes incluso de que el usuario toque el login (ver
+/// AuthController.build(), que llama a leerSesion() de entrada) — y otra
+/// vez justo después de un login exitoso, al intentar guardarSesion(). Por
+/// eso en Web usamos SharedPreferences (localStorage del navegador, sin
+/// cifrar) en vez de bloquear las pruebas hasta tener HTTPS en staging.
+///
+/// IMPORTANTE: esto es aceptable para staging/pruebas, pero NO para
+/// producción — ahí (app.guiasenvio.com) sí hay que servir con HTTPS antes
+/// de lanzar, ya sea usando flutter_secure_storage también en Web (una vez
+/// que haya contexto seguro, deja de tronar solo) o aceptando
+/// conscientemente que el JWT viva sin cifrar en el navegador. No cambiar
+/// esto de vuelta a FlutterSecureStorage puro para Web sin antes confirmar
+/// que app.guiasenvio.com corre en HTTPS.
 class SecureStorage {
   SecureStorage() : _storage = const FlutterSecureStorage();
 
@@ -34,6 +56,36 @@ class SecureStorage {
   /// ausencia se lee como false.
   static const String _clavePuedeRegistrarUsuarios = 'guiasEnvio.puedeRegistrarUsuarios';
 
+  /// Punto único donde se decide el backend según la plataforma — todo lo
+  /// demás en esta clase pasa por [_escribir]/[_leer]/[_borrar] en vez de
+  /// llamar a `_storage`/`SharedPreferences` directamente, para no repetir
+  /// el `if (kIsWeb)` en cada método.
+  Future<void> _escribir(String clave, String valor) async {
+    if (kIsWeb) {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(clave, valor);
+    } else {
+      await _storage.write(key: clave, value: valor);
+    }
+  }
+
+  Future<void> _borrar(String clave) async {
+    if (kIsWeb) {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(clave);
+    } else {
+      await _storage.delete(key: clave);
+    }
+  }
+
+  Future<String?> _leer(String clave) async {
+    if (kIsWeb) {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getString(clave);
+    }
+    return _storage.read(key: clave);
+  }
+
   Future<void> guardarSesion({
     required String token,
     required String usuarioId,
@@ -54,37 +106,38 @@ class SecureStorage {
     // guardarSesion resolviera sin error. Eso producía 401 en toda request
     // inmediatamente después de un login exitoso (el header Authorization
     // nunca se adjuntaba porque leerToken() devolvía null). Escribiéndolas
-    // en serie se elimina la condición de carrera.
-    await _storage.write(key: _claveToken, value: token);
-    await _storage.write(key: _claveUsuarioId, value: usuarioId);
-    await _storage.write(key: _claveNombre, value: nombre);
-    await _storage.write(key: _claveRol, value: rol);
+    // en serie se elimina la condición de carrera (SharedPreferences en Web
+    // no tiene este problema, pero mantenerlo en serie no cuesta nada).
+    await _escribir(_claveToken, token);
+    await _escribir(_claveUsuarioId, usuarioId);
+    await _escribir(_claveNombre, nombre);
+    await _escribir(_claveRol, rol);
     // null borra la clave en vez de escribir un string vacío/"null" — para
     // que leerSesion() lo distinga limpio de "no tiene agrupador".
     if (usuarioAgrupadorId == null) {
-      await _storage.delete(key: _claveUsuarioAgrupadorId);
+      await _borrar(_claveUsuarioAgrupadorId);
     } else {
-      await _storage.write(key: _claveUsuarioAgrupadorId, value: usuarioAgrupadorId);
+      await _escribir(_claveUsuarioAgrupadorId, usuarioAgrupadorId);
     }
     if (permisosAdministrativos.isEmpty) {
-      await _storage.delete(key: _clavePermisosAdministrativos);
+      await _borrar(_clavePermisosAdministrativos);
     } else {
-      await _storage.write(key: _clavePermisosAdministrativos, value: permisosAdministrativos.join(','));
+      await _escribir(_clavePermisosAdministrativos, permisosAdministrativos.join(','));
     }
     if (puedeRegistrarUsuarios) {
-      await _storage.write(key: _clavePuedeRegistrarUsuarios, value: '1');
+      await _escribir(_clavePuedeRegistrarUsuarios, '1');
     } else {
-      await _storage.delete(key: _clavePuedeRegistrarUsuarios);
+      await _borrar(_clavePuedeRegistrarUsuarios);
     }
   }
 
-  Future<String?> leerToken() => _storage.read(key: _claveToken);
+  Future<String?> leerToken() => _leer(_claveToken);
 
   /// Actualiza solo el nombre persistido (sin tocar el resto) — para cuando
   /// el propio usuario edita su nombre desde "Mi perfil" y hay que
   /// reflejarlo en la sesión guardada sin pedirle que vuelva a iniciar
   /// sesión.
-  Future<void> actualizarNombre(String nombre) => _storage.write(key: _claveNombre, value: nombre);
+  Future<void> actualizarNombre(String nombre) => _escribir(_claveNombre, nombre);
 
   /// Devuelve los datos de sesión guardados, o null si no hay una sesión
   /// completa persistida (p. ej. tras un logout o en el primer arranque).
@@ -93,13 +146,13 @@ class SecureStorage {
   /// `datos['usuarioAgrupadorId']`/`datos['permisosAdministrativos']`.
   Future<Map<String, String>?> leerSesion() async {
     final valores = await Future.wait([
-      _storage.read(key: _claveToken),
-      _storage.read(key: _claveUsuarioId),
-      _storage.read(key: _claveNombre),
-      _storage.read(key: _claveRol),
-      _storage.read(key: _claveUsuarioAgrupadorId),
-      _storage.read(key: _clavePermisosAdministrativos),
-      _storage.read(key: _clavePuedeRegistrarUsuarios),
+      _leer(_claveToken),
+      _leer(_claveUsuarioId),
+      _leer(_claveNombre),
+      _leer(_claveRol),
+      _leer(_claveUsuarioAgrupadorId),
+      _leer(_clavePermisosAdministrativos),
+      _leer(_clavePuedeRegistrarUsuarios),
     ]);
 
     final token = valores[0];
@@ -129,12 +182,12 @@ class SecureStorage {
     // Mismo motivo que en guardarSesion: en serie, no en paralelo, para
     // evitar perder alguna clave por la condición de carrera del backend
     // de escritorio.
-    await _storage.delete(key: _claveToken);
-    await _storage.delete(key: _claveUsuarioId);
-    await _storage.delete(key: _claveNombre);
-    await _storage.delete(key: _claveRol);
-    await _storage.delete(key: _claveUsuarioAgrupadorId);
-    await _storage.delete(key: _clavePermisosAdministrativos);
-    await _storage.delete(key: _clavePuedeRegistrarUsuarios);
+    await _borrar(_claveToken);
+    await _borrar(_claveUsuarioId);
+    await _borrar(_claveNombre);
+    await _borrar(_claveRol);
+    await _borrar(_claveUsuarioAgrupadorId);
+    await _borrar(_clavePermisosAdministrativos);
+    await _borrar(_clavePuedeRegistrarUsuarios);
   }
 }

@@ -1,3 +1,5 @@
+import 'forma_pago.dart';
+
 enum TipoFactura { comisionVendedor, consumoCliente }
 
 TipoFactura tipoFacturaFromJson(String valor) => switch (valor) {
@@ -18,12 +20,13 @@ extension TipoFacturaJson on TipoFactura {
       };
 }
 
-enum EstadoFactura { pendiente, emitida, cancelada }
+enum EstadoFactura { pendiente, emitida, cancelada, cobrada }
 
 EstadoFactura estadoFacturaFromJson(String valor) => switch (valor) {
       'Pendiente' => EstadoFactura.pendiente,
       'Emitida' => EstadoFactura.emitida,
       'Cancelada' => EstadoFactura.cancelada,
+      'Cobrada' => EstadoFactura.cobrada,
       _ => throw ArgumentError('EstadoFactura desconocido: $valor'),
     };
 
@@ -32,12 +35,14 @@ extension EstadoFacturaJson on EstadoFactura {
         EstadoFactura.pendiente => 'Pendiente',
         EstadoFactura.emitida => 'Emitida',
         EstadoFactura.cancelada => 'Cancelada',
+        EstadoFactura.cobrada => 'Cobrada',
       };
 
   String get etiqueta => switch (this) {
         EstadoFactura.pendiente => 'Pendiente',
         EstadoFactura.emitida => 'Emitida',
         EstadoFactura.cancelada => 'Cancelada',
+        EstadoFactura.cobrada => 'Cobrada',
       };
 }
 
@@ -87,6 +92,11 @@ class FacturaDto {
     required this.estado,
     required this.fechaEmision,
     required this.detalles,
+    this.clienteNombre,
+    this.vendedorNombre,
+    this.fechaCobro,
+    this.formaPagoCobro,
+    this.referenciaCobro,
   });
 
   final String id;
@@ -103,6 +113,19 @@ class FacturaDto {
   final EstadoFactura estado;
   final DateTime? fechaEmision;
   final List<FacturaDetalleDto> detalles;
+
+  /// Razón social del cliente / nombre del vendedor, ya resueltos por el
+  /// backend (ver FacturaDto.ClienteNombre/VendedorNombre) — null solo en
+  /// una de comisión de vendedor (no tiene cliente) o de consumo de cliente
+  /// (no tiene vendedor propio), o si el handler no los resolvió.
+  final String? clienteNombre;
+  final String? vendedorNombre;
+
+  /// Aditivo (ver Factura.Cobrar en el backend) — null hasta que la factura
+  /// se marca como cobrada (ver EstadoFactura.cobrada).
+  final DateTime? fechaCobro;
+  final FormaPago? formaPagoCobro;
+  final String? referenciaCobro;
 
   factory FacturaDto.fromJson(Map<String, dynamic> json) => FacturaDto(
         id: json['id'] as String,
@@ -121,5 +144,10 @@ class FacturaDto {
         detalles: (json['detalles'] as List<dynamic>? ?? [])
             .map((e) => FacturaDetalleDto.fromJson(e as Map<String, dynamic>))
             .toList(),
+        clienteNombre: json['clienteNombre'] as String?,
+        vendedorNombre: json['vendedorNombre'] as String?,
+        fechaCobro: json['fechaCobro'] == null ? null : DateTime.parse(json['fechaCobro'] as String),
+        formaPagoCobro: json['formaPagoCobro'] == null ? null : formaPagoFromJson(json['formaPagoCobro'] as String),
+        referenciaCobro: json['referenciaCobro'] as String?,
       );
 }

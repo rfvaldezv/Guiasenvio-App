@@ -172,7 +172,7 @@ class _ConciliacionesPageState extends ConsumerState<ConciliacionesPage> {
                 ),
                 Chip(
                   label: Text(conciliacion.estado.etiqueta),
-                  backgroundColor: colorEstado.withOpacity(0.15),
+                  backgroundColor: colorEstado.withValues(alpha: 0.15),
                   labelStyle: TextStyle(color: colorEstado),
                   visualDensity: VisualDensity.compact,
                 ),

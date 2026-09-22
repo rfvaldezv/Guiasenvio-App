@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/network/api_exception.dart';
 import '../core/network/dio_client.dart';
 import '../models/factura.dart';
+import '../models/forma_pago.dart';
 
 class FacturasService {
   FacturasService(this._dio);
@@ -77,6 +78,41 @@ class FacturasService {
     }
   }
 
+  /// Búsqueda de facturas de CUALQUIER cliente/vendedor — a diferencia de
+  /// [listarPendientes]/[listarEmitidas] (fijas a un solo estado) y de
+  /// [listarPorCliente]/[listarPorVendedor] (exigen saber de antemano a
+  /// quién), este es el único que también encuentra facturas ya Canceladas,
+  /// o cualquiera fuera de las 100 más recientes emitidas — ver
+  /// FacturasController.Buscar. Cada filtro es opcional; sin ninguno,
+  /// regresa las más recientes según el orden del backend.
+  Future<List<FacturaDto>> buscar({
+    String? texto,
+    String? clienteFinalId,
+    String? vendedorId,
+    EstadoFactura? estado,
+    TipoFactura? tipo,
+    DateTime? desde,
+    DateTime? hasta,
+  }) async {
+    try {
+      final respuesta = await _dio.get<List<dynamic>>(
+        '/facturas/buscar',
+        queryParameters: {
+          if (texto != null && texto.isNotEmpty) 'texto': texto,
+          if (clienteFinalId != null) 'clienteFinalId': clienteFinalId,
+          if (vendedorId != null) 'vendedorId': vendedorId,
+          if (estado != null) 'estado': estado.toJson(),
+          if (tipo != null) 'tipo': tipo.toJson(),
+          if (desde != null) 'desde': desde.toIso8601String(),
+          if (hasta != null) 'hasta': hasta.toIso8601String(),
+        },
+      );
+      return (respuesta.data ?? []).map((e) => FacturaDto.fromJson(e as Map<String, dynamic>)).toList();
+    } on DioException catch (e) {
+      throw mapearErrorDio(e);
+    }
+  }
+
   Future<FacturaDto> generarComisionVendedor(
     String vendedorId,
     DateTime periodoInicio,
@@ -117,6 +153,25 @@ class FacturasService {
       final respuesta = await _dio.post<Map<String, dynamic>>(
         '/facturas/$id/cancelar',
         data: {'motivo': motivo},
+      );
+      return FacturaDto.fromJson(respuesta.data!);
+    } on DioException catch (e) {
+      throw mapearErrorDio(e);
+    }
+  }
+
+  /// Registra el cobro de una factura ya emitida (Fase 3 de "cuenta
+  /// corriente ampliada / conciliación bancaria") — ver
+  /// FacturasController.Cobrar/CobrarFacturaCommand. [referencia] es libre
+  /// (folio de depósito, id de transacción, etc.), opcional.
+  Future<FacturaDto> cobrar(String id, FormaPago formaPago, {String? referencia}) async {
+    try {
+      final respuesta = await _dio.post<Map<String, dynamic>>(
+        '/facturas/$id/cobrar',
+        data: {
+          'formaPago': formaPago.toJson(),
+          if (referencia != null && referencia.isNotEmpty) 'referencia': referencia,
+        },
       );
       return FacturaDto.fromJson(respuesta.data!);
     } on DioException catch (e) {

@@ -281,7 +281,7 @@ class _ProveedoresGastoPageState extends ConsumerState<ProveedoresGastoPage> wit
                 ),
                 Chip(
                   label: Text(proveedor.activo ? 'Activo' : 'Inactivo'),
-                  backgroundColor: (proveedor.activo ? Colors.green : Theme.of(context).colorScheme.error).withOpacity(0.15),
+                  backgroundColor: (proveedor.activo ? Colors.green : Theme.of(context).colorScheme.error).withValues(alpha: 0.15),
                   labelStyle: TextStyle(color: proveedor.activo ? Colors.green : Theme.of(context).colorScheme.error),
                   visualDensity: VisualDensity.compact,
                 ),
@@ -390,7 +390,7 @@ class _ProveedoresGastoPageState extends ConsumerState<ProveedoresGastoPage> wit
                     Text(_formatoMoneda.format(soporte.monto), style: Theme.of(context).textTheme.titleMedium),
                     Chip(
                       label: Text(soporte.estado.etiqueta),
-                      backgroundColor: colorEstado.withOpacity(0.15),
+                      backgroundColor: colorEstado.withValues(alpha: 0.15),
                       labelStyle: TextStyle(color: colorEstado),
                       visualDensity: VisualDensity.compact,
                     ),

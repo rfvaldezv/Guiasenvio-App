@@ -90,6 +90,33 @@ extension TipoPagoClienteJson on TipoPagoCliente {
       };
 }
 
+/// Clasificación comercial del cliente — código de un catálogo administrable
+/// (ver SegmentoComercial en el backend; SegmentoComercialDto/
+/// segmentos_comerciales_service.dart en esta app), ya no un enum fijo en
+/// código: un nuevo segmento se da de alta desde "Segmentos comerciales"
+/// (solo Administrador), sin tocar ni volver a publicar la app. El nombre
+/// para mostrar y el esquema de liquidación (Crédito/PagoInmediato/Prepago)
+/// de un código dado se resuelven contra ese catálogo — ver
+/// [SegmentosComercialesLookup] en segmento_comercial.dart.
+typedef Segmento = String;
+
+/// Códigos de los 5 segmentos "de sistema" sembrados junto con la migración
+/// (espejo de SegmentosDeSistema en el backend) — se siguen usando como
+/// default puntual en un puñado de flujos que necesitan un código fijo sin
+/// depender de que el catálogo ya haya terminado de cargar: venta de
+/// mostrador/invitado sin cuenta, y el segmento con el que cotiza un
+/// Vendedor que no configuró ninguno por defecto. Un Administrador podría en
+/// teoría desactivar alguno de estos 5 desde "Segmentos comerciales" —mismo
+/// riesgo aceptado que ya existe en el backend.
+class SegmentosDeSistema {
+  const SegmentosDeSistema._();
+  static const l1Mostrador = 'L1Mostrador';
+  static const l2Registrado = 'L2Registrado';
+  static const l3Prepago = 'L3Prepago';
+  static const l4PrepagoPlus = 'L4PrepagoPlus';
+  static const l5Credito = 'L5Credito';
+}
+
 class ClienteFinalDto {
   const ClienteFinalDto({
     required this.id,
@@ -97,7 +124,8 @@ class ClienteFinalDto {
     required this.rfc,
     required this.email,
     required this.telefono,
-    required this.tipoPago,
+    required this.segmento,
+    required this.esquemaLiquidacion,
     required this.limiteCredito,
     required this.vendedorId,
     required this.activo,
@@ -105,11 +133,13 @@ class ClienteFinalDto {
     required this.tarjetaMarca,
     required this.tarjetaUltimosDigitos,
     required this.tarjetaAutorizadaEn,
+    this.diasCredito,
     this.regimenFiscalReceptor,
     this.usoCfdi,
     this.codigoPostalFiscal,
     this.saldoActual,
     this.saldoDisponiblePrepago,
+    this.cuentaExclusivaId,
   });
 
   final String id;
@@ -117,8 +147,25 @@ class ClienteFinalDto {
   final String? rfc;
   final String email;
   final String? telefono;
-  final TipoPagoCliente tipoPago;
+  final Segmento segmento;
+
+  /// Esquema de liquidación de [segmento] — ya no se deriva con un switch
+  /// fijo (el catálogo es administrable, ver SegmentoComercial en el
+  /// backend): el backend lo resuelve contra el catálogo y lo manda
+  /// resuelto aquí.
+  final TipoPagoCliente esquemaLiquidacion;
+
+  /// Alias de [esquemaLiquidacion] — se conserva este nombre porque ya es el
+  /// criterio que usa toda la UI (crédito vs. prepago vs. pago inmediato),
+  /// sin importar el segmento fino.
+  TipoPagoCliente get tipoPago => esquemaLiquidacion;
+
   final double? limiteCredito;
+
+  /// Solo tiene valor si [esquemaLiquidacion] es Crédito. Ver
+  /// ActualizarEsquemaPagoCommand en el backend.
+  final int? diasCredito;
+
   final String vendedorId;
   final bool activo;
 
@@ -149,14 +196,22 @@ class ClienteFinalDto {
   /// null para los demás esquemas.
   final double? saldoDisponiblePrepago;
 
+  /// Cuenta (de un Proveedor) a la que este cliente queda ligado en
+  /// exclusiva — null (el caso normal) si no tiene esta restricción y puede
+  /// facturarse con cualquier cuenta que el vendedor elija en el Cotizador.
+  /// Ver ClienteFinal.CuentaExclusivaId en el backend.
+  final String? cuentaExclusivaId;
+
   factory ClienteFinalDto.fromJson(Map<String, dynamic> json) => ClienteFinalDto(
         id: json['id'] as String,
         razonSocial: json['razonSocial'] as String,
         rfc: json['rfc'] as String?,
         email: json['email'] as String,
         telefono: json['telefono'] as String?,
-        tipoPago: tipoPagoClienteFromJson(json['tipoPago'] as String),
+        segmento: json['segmento'] as String,
+        esquemaLiquidacion: tipoPagoClienteFromJson(json['esquemaLiquidacion'] as String),
         limiteCredito: (json['limiteCredito'] as num?)?.toDouble(),
+        diasCredito: (json['diasCredito'] as num?)?.toInt(),
         vendedorId: json['vendedorId'] as String,
         activo: json['activo'] as bool,
         tieneTarjetaGuardada: json['tieneTarjetaGuardada'] as bool? ?? false,
@@ -169,6 +224,7 @@ class ClienteFinalDto {
         codigoPostalFiscal: json['codigoPostalFiscal'] as String?,
         saldoActual: (json['saldoActual'] as num?)?.toDouble(),
         saldoDisponiblePrepago: (json['saldoDisponiblePrepago'] as num?)?.toDouble(),
+        cuentaExclusivaId: json['cuentaExclusivaId'] as String?,
       );
 }
 
@@ -178,7 +234,8 @@ class ClienteCarteraDto {
     required this.clienteFinalId,
     required this.razonSocial,
     required this.vendedorId,
-    required this.tipoPago,
+    required this.segmento,
+    required this.esquemaLiquidacion,
     required this.limiteCredito,
     required this.saldoActual,
     required this.porcentajeUtilizado,
@@ -188,7 +245,14 @@ class ClienteCarteraDto {
   final String clienteFinalId;
   final String razonSocial;
   final String vendedorId;
-  final TipoPagoCliente tipoPago;
+  final Segmento segmento;
+
+  /// Ver [ClienteFinalDto.esquemaLiquidacion].
+  final TipoPagoCliente esquemaLiquidacion;
+
+  /// Alias de [esquemaLiquidacion] — ver [ClienteFinalDto.tipoPago].
+  TipoPagoCliente get tipoPago => esquemaLiquidacion;
+
   final double? limiteCredito;
   final double saldoActual;
 
@@ -200,7 +264,8 @@ class ClienteCarteraDto {
         clienteFinalId: json['clienteFinalId'] as String,
         razonSocial: json['razonSocial'] as String,
         vendedorId: json['vendedorId'] as String,
-        tipoPago: tipoPagoClienteFromJson(json['tipoPago'] as String),
+        segmento: json['segmento'] as String,
+        esquemaLiquidacion: tipoPagoClienteFromJson(json['esquemaLiquidacion'] as String),
         limiteCredito: (json['limiteCredito'] as num?)?.toDouble(),
         saldoActual: (json['saldoActual'] as num).toDouble(),
         porcentajeUtilizado: (json['porcentajeUtilizado'] as num?)?.toDouble(),

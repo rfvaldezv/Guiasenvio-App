@@ -32,7 +32,6 @@ class _GestionarMetodoPagoPageState extends ConsumerState<GestionarMetodoPagoPag
   late ClienteFinalDto _cliente;
   bool _procesando = false;
   String? _mensajeError;
-  bool _huboCambios = false;
 
   @override
   void initState() {
@@ -77,10 +76,7 @@ class _GestionarMetodoPagoPageState extends ConsumerState<GestionarMetodoPagoPag
             autorizado: true,
           );
       if (mounted) {
-        setState(() {
-          _cliente = actualizado;
-          _huboCambios = true;
-        });
+        setState(() => _cliente = actualizado);
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Tarjeta guardada.')));
       }
     } on ApiException catch (e) {
@@ -121,8 +117,10 @@ class _GestionarMetodoPagoPageState extends ConsumerState<GestionarMetodoPagoPag
             rfc: _cliente.rfc,
             email: _cliente.email,
             telefono: _cliente.telefono,
-            tipoPago: _cliente.tipoPago,
+            segmento: _cliente.segmento,
+            esquemaLiquidacion: _cliente.esquemaLiquidacion,
             limiteCredito: _cliente.limiteCredito,
+            diasCredito: _cliente.diasCredito,
             vendedorId: _cliente.vendedorId,
             activo: _cliente.activo,
             tieneTarjetaGuardada: false,
@@ -130,7 +128,6 @@ class _GestionarMetodoPagoPageState extends ConsumerState<GestionarMetodoPagoPag
             tarjetaUltimosDigitos: null,
             tarjetaAutorizadaEn: null,
           );
-          _huboCambios = true;
         });
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Tarjeta eliminada.')));
       }

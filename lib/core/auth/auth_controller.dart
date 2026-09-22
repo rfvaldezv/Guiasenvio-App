@@ -26,18 +26,42 @@ class AuthController extends AsyncNotifier<SesionUsuario?> {
       unawaited(cerrarSesion());
     };
 
-    final datos = await ref.read(secureStorageProvider).leerSesion();
-    sesionInicialCargada = true;
-    if (datos == null) return null;
+    // CORRECCIÓN (2026-09-21): sesionInicialCargada se marca en un
+    // try/finally — SIEMPRE, pase lo que pase con leerSesion() — porque el
+    // router (ver app_router.dart) se queda en /splash mientras esta
+    // bandera sea false. Antes solo se marcaba en el camino feliz: si
+    // leerSesion() tronaba por cualquier motivo, el router se quedaba
+    // pegado en /splash para siempre (el usuario ve el spinner girar sin
+    // parar, sin ningún error visible), en vez de mandarlo a /login como
+    // si no hubiera sesión guardada.
+    //
+    // DIAGNÓSTICO TEMPORAL — quitar los print() una vez confirmado qué
+    // pasa; imprimen a la consola del navegador incluso en build --release.
+    // ignore: avoid_print
+    print('[AuthController] build(): leyendo sesión guardada...');
+    try {
+      final datos = await ref.read(secureStorageProvider).leerSesion();
+      // ignore: avoid_print
+      print('[AuthController] build(): leerSesion() OK — ${datos == null ? "sin sesión guardada" : "sesión encontrada"}');
+      if (datos == null) return null;
 
-    return SesionUsuario(
-      usuarioId: datos['usuarioId']!,
-      nombre: datos['nombre']!,
-      rol: rolUsuarioFromJson(datos['rol']!),
-      usuarioAgrupadorId: datos['usuarioAgrupadorId'],
-      permisosAdministrativos: _decodificarPermisos(datos['permisosAdministrativos']),
-      puedeRegistrarUsuarios: datos['puedeRegistrarUsuarios'] != null,
-    );
+      return SesionUsuario(
+        usuarioId: datos['usuarioId']!,
+        nombre: datos['nombre']!,
+        rol: rolUsuarioFromJson(datos['rol']!),
+        usuarioAgrupadorId: datos['usuarioAgrupadorId'],
+        permisosAdministrativos: _decodificarPermisos(datos['permisosAdministrativos']),
+        puedeRegistrarUsuarios: datos['puedeRegistrarUsuarios'] != null,
+      );
+    } catch (e, st) {
+      // ignore: avoid_print
+      print('[AuthController] build(): leerSesion() TRONÓ -> $e');
+      // ignore: avoid_print
+      print(st);
+      rethrow;
+    } finally {
+      sesionInicialCargada = true;
+    }
   }
 
   Future<void> iniciarSesion(String email, String password) async {

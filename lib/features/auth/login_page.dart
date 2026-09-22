@@ -1,9 +1,12 @@
+import 'dart:ui' show ImageFilter, PathMetric;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/auth/auth_controller.dart';
 import '../../core/config/app_config.dart';
 import '../../core/network/api_exception.dart';
+import '../../core/theme/app_theme.dart';
 import '../../core/widgets/error_banner.dart';
 import '../../models/usuario.dart';
 import '../../services/auth_service.dart';
@@ -520,13 +523,36 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     return Scaffold(
       body: Stack(
         children: [
-          // Textura de marca (el patrón oficial compartido por el cliente),
-          // muy sutil detrás del formulario — puramente decorativo.
-          Positioned.fill(
-            child: Opacity(
-              opacity: 0.5,
-              child: Image.asset(AppConfig.patronFondoAsset, fit: BoxFit.cover),
+          // Fondo "hero" oscuro — mismos tonos que el feature graphic de
+          // Play Store ya aprobado por el cliente (2026-09-09): degradado
+          // navy con resplandores naranja/azul de marca.
+          const Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: RadialGradient(
+                  center: Alignment(0.7, -0.9),
+                  radius: 1.6,
+                  colors: [
+                    AppTheme.colorFondoHeroInicio,
+                    AppTheme.colorFondoHeroMedio,
+                    AppTheme.colorFondoHeroFin,
+                  ],
+                  stops: [0.0, 0.45, 1.0],
+                ),
+              ),
             ),
+          ),
+          // Resplandores decorativos (mismo tratamiento que el feature
+          // graphic): un halo naranja arriba a la derecha y uno azul abajo.
+          Positioned(
+            top: -140,
+            right: -120,
+            child: _Resplandor(color: AppTheme.colorGlowNaranja.withValues(alpha: 0.35), tamano: 380),
+          ),
+          Positioned(
+            bottom: -160,
+            left: -100,
+            child: _Resplandor(color: AppTheme.colorGlowAzul.withValues(alpha: 0.28), tamano: 340),
           ),
           SafeArea(
             child: Center(
@@ -534,29 +560,72 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                 padding: const EdgeInsets.all(24),
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 400),
-                  child: Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(28),
-                      child: Form(
-                        key: _formKey,
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // El "cometa" — el avión de papel de la marca dejando
+                      // una estela punteada, igual que en el feature graphic.
+                      SizedBox(
+                        height: 128,
+                        child: Stack(
+                          clipBehavior: Clip.none,
                           children: [
-                            Image.asset(AppConfig.logoIconoAsset, height: 96),
-                            const SizedBox(height: 12),
-                            Text(
-                              AppConfig.nombreApp,
-                              textAlign: TextAlign.center,
-                              style: Theme.of(context).textTheme.headlineSmall,
+                            const Positioned.fill(
+                              child: CustomPaint(painter: _EstelaCometaPainter()),
                             ),
-                            const SizedBox(height: 4),
-                            Text(
-                              AppConfig.eslogan,
-                              textAlign: TextAlign.center,
-                              style: Theme.of(context).textTheme.bodyMedium,
+                            Positioned(
+                              right: 4,
+                              top: 0,
+                              child: Transform.rotate(
+                                angle: -0.2,
+                                child: Image.asset(AppConfig.logoIconoAsset, width: 76, height: 76),
+                              ),
                             ),
-                            const SizedBox(height: 8),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      const Text.rich(
+                        TextSpan(
+                          children: [
+                            TextSpan(
+                              text: AppConfig.nombreApp,
+                              style: TextStyle(
+                                fontSize: 28,
+                                fontWeight: FontWeight.w800,
+                                color: Colors.white,
+                                height: 1.1,
+                              ),
+                            ),
+                            TextSpan(
+                              text: '.com',
+                              style: TextStyle(
+                                fontSize: 28,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF8FC6EC),
+                                height: 1.1,
+                              ),
+                            ),
+                          ],
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 4),
+                      const Text(
+                        AppConfig.eslogan,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: Color(0xFFA8BCE0), fontWeight: FontWeight.w600),
+                      ),
+                      const SizedBox(height: 24),
+                      Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(28),
+                          child: Form(
+                            key: _formKey,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
                             Text(
                               'Inicia sesión para continuar',
                               textAlign: TextAlign.center,
@@ -636,10 +705,12 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                               onPressed: cargando ? null : _continuarComoInvitado,
                               child: const Text('Continuar como invitado'),
                             ),
-                          ],
+                              ],
+                            ),
+                          ),
                         ),
                       ),
-                    ),
+                    ],
                   ),
                 ),
               ),
@@ -655,4 +726,111 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     // con el mensaje ya extraído del problem+json de la Api) viaja tal cual.
     return error.toString();
   }
+}
+
+/// Halo de luz difuminado (naranja/azul) usado como decoración del fondo
+/// "hero" del login — mismo tratamiento que los resplandores del feature
+/// graphic de Play Store. ImageFiltered con blur es más barato que animar
+/// nada: se pinta una vez y ya.
+class _Resplandor extends StatelessWidget {
+  const _Resplandor({required this.color, required this.tamano});
+
+  final Color color;
+  final double tamano;
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: ImageFiltered(
+        imageFilter: ImageFilter.blur(sigmaX: 70, sigmaY: 70),
+        child: Container(
+          width: tamano,
+          height: tamano,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+      ),
+    );
+  }
+}
+
+/// El "cometa" de la marca: dibuja la estela punteada (curva + puntos) detrás
+/// del ícono del avión de papel (que se pinta aparte, como Image.asset, para
+/// aprovechar el degradado/sombra ya resueltos en el PNG oficial). Calca el
+/// mismo motivo que ya usa guiasenvio.com y el feature graphic de Play
+/// Store, adaptado a un lienzo vertical de app en vez del horizontal del
+/// sitio/tienda.
+class _EstelaCometaPainter extends CustomPainter {
+  const _EstelaCometaPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final Path curva = Path()
+      ..moveTo(size.width * 0.02, size.height * 0.95)
+      ..cubicTo(
+        size.width * 0.30,
+        size.height * 0.98,
+        size.width * 0.28,
+        size.height * 0.35,
+        size.width * 0.60,
+        size.height * 0.32,
+      )
+      ..cubicTo(
+        size.width * 0.78,
+        size.height * 0.30,
+        size.width * 0.84,
+        size.height * 0.10,
+        size.width * 0.95,
+        size.height * 0.05,
+      );
+
+    final Paint trazo = Paint()
+      ..color = AppTheme.colorGlowAzul.withValues(alpha: 0.55)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.6
+      ..strokeCap = StrokeCap.round;
+
+    canvas.drawPath(_dashPath(curva, dashLength: 3, gapLength: 10), trazo);
+
+    canvas.drawCircle(
+      Offset(size.width * 0.02, size.height * 0.95),
+      5,
+      Paint()..color = AppTheme.colorGlowAzul.withValues(alpha: 0.85),
+    );
+    canvas.drawCircle(
+      Offset(size.width * 0.60, size.height * 0.32),
+      4.5,
+      Paint()..color = AppTheme.colorGlowNaranja.withValues(alpha: 0.85),
+    );
+    canvas.drawCircle(
+      Offset(size.width * 0.95, size.height * 0.05),
+      6,
+      Paint()..color = Colors.white.withValues(alpha: 0.9),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+/// Convierte un trazo continuo en uno punteado — Flutter no lo trae por
+/// default sin agregar un paquete (path_drawing), y para una sola curva
+/// decorativa no vale la pena la dependencia nueva.
+Path _dashPath(Path source, {required double dashLength, required double gapLength}) {
+  final Path resultado = Path();
+  for (final PathMetric metric in source.computeMetrics()) {
+    double distancia = 0;
+    bool dibujar = true;
+    while (distancia < metric.length) {
+      final double siguiente = distancia + (dibujar ? dashLength : gapLength);
+      if (dibujar) {
+        resultado.addPath(
+          metric.extractPath(distancia, siguiente.clamp(0, metric.length)),
+          Offset.zero,
+        );
+      }
+      distancia = siguiente;
+      dibujar = !dibujar;
+    }
+  }
+  return resultado;
 }

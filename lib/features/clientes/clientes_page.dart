@@ -5,10 +5,15 @@ import '../../core/auth/auth_controller.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/widgets/error_banner.dart';
 import '../../models/cliente_final.dart';
+import '../../models/proveedor.dart';
+import '../../models/segmento_comercial.dart';
 import '../../models/usuario.dart';
 import '../../services/clientes_service.dart';
+import '../../services/proveedores_service.dart';
+import '../../services/segmentos_comerciales_service.dart';
 import '../../services/usuarios_service.dart';
 import '../pagos/editar_cliente_dialog.dart';
+import '../pagos/gestionar_metodo_pago_page.dart';
 
 /// Pantalla "Clientes" del menú lateral: promueve a pantalla propia la
 /// edición de datos de cliente que antes solo vivía dentro del Cotizador
@@ -204,7 +209,7 @@ class _ClientesAdminState extends ConsumerState<_ClientesAdmin> {
 /// que ya se cargó (no vuelve a pedir al backend por cada tecleo); "buenos
 /// filtros" fue justo lo que se pidió para que esta pantalla facilite el
 /// trabajo en vez de ser una lista larga sin forma de encontrar algo.
-class _ListaClientes extends StatefulWidget {
+class _ListaClientes extends ConsumerStatefulWidget {
   const _ListaClientes({
     required this.clientes,
     required this.onRefrescar,
@@ -216,13 +221,13 @@ class _ListaClientes extends StatefulWidget {
   final ValueChanged<ClienteFinalDto> onClienteActualizado;
 
   @override
-  State<_ListaClientes> createState() => _ListaClientesState();
+  ConsumerState<_ListaClientes> createState() => _ListaClientesState();
 }
 
-class _ListaClientesState extends State<_ListaClientes> {
+class _ListaClientesState extends ConsumerState<_ListaClientes> {
   final _busquedaController = TextEditingController();
   String _busqueda = '';
-  TipoPagoCliente? _filtroEsquema;
+  Segmento? _filtroSegmento;
   bool _soloActivos = true;
 
   @override
@@ -235,7 +240,7 @@ class _ListaClientesState extends State<_ListaClientes> {
     final texto = _busqueda.trim().toLowerCase();
     final lista = widget.clientes.where((c) {
       if (_soloActivos && !c.activo) return false;
-      if (_filtroEsquema != null && c.tipoPago != _filtroEsquema) return false;
+      if (_filtroSegmento != null && c.segmento != _filtroSegmento) return false;
       if (texto.isEmpty) return true;
       return c.razonSocial.toLowerCase().contains(texto) ||
           (c.rfc?.toLowerCase().contains(texto) ?? false) ||
@@ -253,8 +258,35 @@ class _ListaClientesState extends State<_ListaClientes> {
     if (actualizado != null) widget.onClienteActualizado(actualizado);
   }
 
+  /// Ver/agregar/quitar la tarjeta de Openpay guardada — antes solo vivía en
+  /// la pestaña "Pago inmediato" de Pagos (que se quitó por no tener saldo
+  /// que consultar ahí, a diferencia de Crédito/Prepago); se promueve aquí,
+  /// junto al resto de las acciones del cliente, para no tener que pasar por
+  /// el Cotizador solo para consultarla o cambiarla. Solo aplica a clientes
+  /// L1/L2 (esquema Pago inmediato, ver TipoPagoCliente) — Crédito/Prepago no
+  /// usan tarjeta guardada.
+  Future<void> _gestionarTarjeta(ClienteFinalDto cliente) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => GestionarMetodoPagoPage(cliente: cliente)),
+    );
+    // GestionarMetodoPagoPage no regresa el cliente actualizado (ver el mismo
+    // patrón en pagos_page.dart) — se vuelve a consultar para reflejar la
+    // tarjeta tal como quedó guardada en el backend.
+    try {
+      final actualizado = await ref.read(clientesServiceProvider).obtenerPorId(cliente.id);
+      widget.onClienteActualizado(actualizado);
+    } on ApiException {
+      // No es crítico: si falla el refresco, el usuario puede volver a
+      // entrar para verla actualizada.
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    // Catálogo administrable (ver segmentosComercialesProvider) — se usa
+    // para el filtro por segmento y para mostrar el nombre de cada cliente,
+    // en vez de un switch fijo por enum.
+    final segmentosComerciales = ref.watch(segmentosComercialesProvider).valueOrNull ?? const <SegmentoComercialDto>[];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -294,15 +326,15 @@ class _ListaClientesState extends State<_ListaClientes> {
                 const SizedBox(width: 8),
                 ChoiceChip(
                   label: const Text('Todos'),
-                  selected: _filtroEsquema == null,
-                  onSelected: (_) => setState(() => _filtroEsquema = null),
+                  selected: _filtroSegmento == null,
+                  onSelected: (_) => setState(() => _filtroSegmento = null),
                 ),
-                for (final esquema in TipoPagoCliente.values) ...[
+                for (final segmento in segmentosComerciales) ...[
                   const SizedBox(width: 8),
                   ChoiceChip(
-                    label: Text(esquema.etiqueta),
-                    selected: _filtroEsquema == esquema,
-                    onSelected: (_) => setState(() => _filtroEsquema = esquema),
+                    label: Text(segmento.nombre),
+                    selected: _filtroSegmento == segmento.codigo,
+                    onSelected: (_) => setState(() => _filtroSegmento = segmento.codigo),
                   ),
                 ],
               ],
@@ -328,15 +360,47 @@ class _ListaClientesState extends State<_ListaClientes> {
                     separatorBuilder: (_, __) => const Divider(height: 1),
                     itemBuilder: (context, i) {
                       final cliente = _filtrados[i];
+                      final saldo = _saldoWidget(context, cliente);
                       return ListTile(
                         title: Text(cliente.razonSocial),
                         subtitle: Text([
-                          cliente.tipoPago.etiqueta,
+                          segmentosComerciales.etiquetaDe(cliente.segmento),
                           if (cliente.rfc != null && cliente.rfc!.isNotEmpty) cliente.rfc!,
                           cliente.email,
                         ].join(' · ')),
-                        trailing: _saldoWidget(context, cliente) ??
-                            (cliente.activo ? null : const Icon(Icons.block, color: Colors.grey)),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (saldo != null) ...[saldo, const SizedBox(width: 4)],
+                            if (!cliente.activo) const Icon(Icons.block, color: Colors.grey),
+                            if (cliente.esquemaLiquidacion == TipoPagoCliente.pagoInmediato)
+                              IconButton(
+                                icon: Icon(
+                                  cliente.tieneTarjetaGuardada ? Icons.credit_card : Icons.credit_card_off_outlined,
+                                  color: cliente.tieneTarjetaGuardada ? Colors.green : Colors.grey,
+                                ),
+                                tooltip: 'Gestionar tarjeta',
+                                onPressed: () => _gestionarTarjeta(cliente),
+                              ),
+                            IconButton(
+                              icon: const Icon(Icons.sync_alt),
+                              tooltip: 'Cambiar segmento',
+                              onPressed: () => _cambiarSegmento(cliente),
+                            ),
+                            IconButton(
+                              icon: Icon(
+                                cliente.cuentaExclusivaId != null ? Icons.link : Icons.link_off,
+                                color: cliente.cuentaExclusivaId != null
+                                    ? Theme.of(context).colorScheme.primary
+                                    : Colors.grey,
+                              ),
+                              tooltip: cliente.cuentaExclusivaId != null
+                                  ? 'Cuenta exclusiva asignada'
+                                  : 'Cuenta exclusiva (ninguna)',
+                              onPressed: () => _asignarCuentaExclusiva(cliente),
+                            ),
+                          ],
+                        ),
                         onTap: () => _editar(cliente),
                       );
                     },
@@ -345,6 +409,235 @@ class _ListaClientesState extends State<_ListaClientes> {
         ),
       ],
     );
+  }
+
+  /// Diálogo simple para cambiar el segmento (y, si aplica, límite/días de
+  /// crédito) de un cliente ya dado de alta — ver
+  /// ClientesService.cambiarSegmento y ActualizarEsquemaPagoCommand en el
+  /// backend. La respuesta es 204 sin cuerpo, así que al confirmar se vuelve
+  /// a consultar el cliente para refrescar la lista con el valor real.
+  Future<void> _cambiarSegmento(ClienteFinalDto cliente) async {
+    Segmento segmento = cliente.segmento;
+    final segmentosComerciales = ref.read(segmentosComercialesProvider).valueOrNull ?? const <SegmentoComercialDto>[];
+    final limiteCreditoController =
+        TextEditingController(text: cliente.limiteCredito?.toStringAsFixed(2) ?? '');
+    final diasCreditoController = TextEditingController(text: cliente.diasCredito?.toString() ?? '');
+    bool guardando = false;
+    String? error;
+
+    final cambio = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: Text('Segmento — ${cliente.razonSocial}'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (error != null) ErrorBanner(mensaje: error!),
+                DropdownButtonFormField<Segmento>(
+                  initialValue: segmento,
+                  decoration: const InputDecoration(labelText: 'Segmento'),
+                  items: segmentosParaSeleccionar(segmentosComerciales, segmento)
+                      .map((s) => DropdownMenuItem(value: s.codigo, child: Text(s.nombre)))
+                      .toList(),
+                  onChanged: (valor) => setDialogState(() => segmento = valor ?? segmento),
+                ),
+                if (segmentosComerciales.porCodigo(segmento)?.esquemaLiquidacion == TipoPagoCliente.credito) ...[
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: limiteCreditoController,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(labelText: 'Límite de crédito (MXN)'),
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: diasCreditoController,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(labelText: 'Días de crédito'),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: guardando ? null : () => Navigator.of(dialogContext).pop(false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: guardando
+                  ? null
+                  : () async {
+                      setDialogState(() {
+                        guardando = true;
+                        error = null;
+                      });
+                      try {
+                        await ref.read(clientesServiceProvider).cambiarSegmento(
+                              cliente.id,
+                              segmento: segmento,
+                              limiteCredito: limiteCreditoController.text.trim().isEmpty
+                                  ? null
+                                  : double.tryParse(limiteCreditoController.text.trim()),
+                              diasCredito: diasCreditoController.text.trim().isEmpty
+                                  ? null
+                                  : int.tryParse(diasCreditoController.text.trim()),
+                            );
+                        if (dialogContext.mounted) Navigator.of(dialogContext).pop(true);
+                      } on ApiException catch (e) {
+                        setDialogState(() {
+                          guardando = false;
+                          error = e.mensaje;
+                        });
+                      }
+                    },
+              child: guardando
+                  ? const SizedBox(height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Text('Guardar'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    limiteCreditoController.dispose();
+    diasCreditoController.dispose();
+
+    if (cambio == true) {
+      try {
+        final actualizado = await ref.read(clientesServiceProvider).obtenerPorId(cliente.id);
+        widget.onClienteActualizado(actualizado);
+      } on ApiException catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.mensaje)));
+        }
+      }
+    }
+  }
+
+  /// Liga (o quita) la cuenta exclusiva del cliente — ver
+  /// ClientesService.asignarCuentaExclusiva y ClienteFinal.CuentaExclusivaId
+  /// en el backend. Usado para clientes que solo trabajan con una cuenta en
+  /// particular (p. ej. una cuenta propia con Ventromoda): a partir de esto,
+  /// aceptar una cotización de este cliente contra otra cuenta se rechaza, y
+  /// es lo que usa el generador masivo de guías para saber contra qué cuenta
+  /// generar las suyas. Primero carga el catálogo de proveedores/cuentas
+  /// (para armar el selector), luego muestra el diálogo.
+  Future<void> _asignarCuentaExclusiva(ClienteFinalDto cliente) async {
+    List<ProveedorDto> proveedores;
+    try {
+      proveedores = await ref.read(proveedoresServiceProvider).listar(soloActivos: false);
+    } on ApiException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.mensaje)));
+      return;
+    }
+
+    // (proveedor, cuenta) aplanado — una fila por cuenta, con su proveedor
+    // dueño a la mano para armar la etiqueta ("Ventromoda — Cuenta cliente
+    // X"). Incluye cuentas inactivas (con una marca) para no "perder" de
+    // vista una ya asignada si se desactivó temporalmente — ver el
+    // comentario en AsignarCuentaExclusivaCommandHandler sobre por qué no se
+    // exige que esté activa.
+    final opciones = <(ProveedorDto proveedor, CuentaDto cuenta)>[
+      for (final proveedor in proveedores)
+        for (final cuenta in proveedor.cuentas) (proveedor, cuenta),
+    ];
+
+    if (!mounted) return;
+    if (opciones.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Todavía no hay ninguna cuenta dada de alta en Proveedores.')),
+      );
+      return;
+    }
+
+    String? cuentaIdSeleccionada = cliente.cuentaExclusivaId;
+    bool guardando = false;
+    String? error;
+
+    final cambio = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: Text('Cuenta exclusiva — ${cliente.razonSocial}'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (error != null) ErrorBanner(mensaje: error!),
+                const Text(
+                  'Si eliges una cuenta, este cliente solo podrá facturarse contra ella — el cotizador seguirá '
+                  'mostrando todas las opciones, pero al aceptar la cotización se rechazará cualquier cuenta '
+                  'distinta a la elegida aquí.',
+                ),
+                const SizedBox(height: 16),
+                DropdownButtonFormField<String?>(
+                  initialValue: cuentaIdSeleccionada,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Cuenta exclusiva'),
+                  items: [
+                    const DropdownMenuItem<String?>(value: null, child: Text('Sin restricción (cualquier cuenta)')),
+                    ...opciones.map(
+                      (o) => DropdownMenuItem<String?>(
+                        value: o.$2.id,
+                        child: Text(
+                          '${o.$1.nombre} — ${o.$2.alias}${o.$2.activa ? '' : ' (inactiva)'}',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                  ],
+                  onChanged: (valor) => setDialogState(() => cuentaIdSeleccionada = valor),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: guardando ? null : () => Navigator.of(dialogContext).pop(false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: guardando
+                  ? null
+                  : () async {
+                      setDialogState(() {
+                        guardando = true;
+                        error = null;
+                      });
+                      try {
+                        await ref.read(clientesServiceProvider).asignarCuentaExclusiva(
+                              cliente.id,
+                              cuentaId: cuentaIdSeleccionada,
+                            );
+                        if (dialogContext.mounted) Navigator.of(dialogContext).pop(true);
+                      } on ApiException catch (e) {
+                        setDialogState(() {
+                          guardando = false;
+                          error = e.mensaje;
+                        });
+                      }
+                    },
+              child: guardando
+                  ? const SizedBox(height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Text('Guardar'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (cambio == true) {
+      try {
+        final actualizado = await ref.read(clientesServiceProvider).obtenerPorId(cliente.id);
+        widget.onClienteActualizado(actualizado);
+      } on ApiException catch (e) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.mensaje)));
+      }
+    }
   }
 
   Widget? _saldoWidget(BuildContext context, ClienteFinalDto cliente) {

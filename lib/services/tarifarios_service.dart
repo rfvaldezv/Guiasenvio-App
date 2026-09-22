@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/network/api_exception.dart';
 import '../core/network/dio_client.dart';
+import '../models/cliente_final.dart';
 import '../models/tarifario.dart';
 
 class CrearTarifarioRequest {
@@ -11,10 +12,8 @@ class CrearTarifarioRequest {
     required this.proveedorId,
     required this.cuentaId,
     required this.esPredeterminado,
-    required this.esMostrador,
     required this.vigenciaInicio,
-    this.clienteFinalId,
-    this.usuarioAgrupadorId,
+    this.segmento,
     this.porcentajeMargen,
   });
 
@@ -25,10 +24,10 @@ class CrearTarifarioRequest {
   /// a "todas las cuentas" — dos cuentas del mismo proveedor pueden tener
   /// condiciones negociadas distintas (ver Tarifario.CuentaId en el backend).
   final String cuentaId;
-  final String? clienteFinalId;
-  final String? usuarioAgrupadorId;
+
+  /// Mutuamente excluyente con [esPredeterminado] — ver Tarifario.Segmento.
+  final Segmento? segmento;
   final bool esPredeterminado;
-  final bool esMostrador;
   final DateTime vigenciaInicio;
 
   /// Opcional: porcentaje que se suma al costo del proveedor cuando el envío
@@ -39,10 +38,8 @@ class CrearTarifarioRequest {
         'nombre': nombre,
         'proveedorId': proveedorId,
         'cuentaId': cuentaId,
-        if (clienteFinalId != null) 'clienteFinalId': clienteFinalId,
-        if (usuarioAgrupadorId != null) 'usuarioAgrupadorId': usuarioAgrupadorId,
+        if (segmento != null) 'segmento': segmento,
         'esPredeterminado': esPredeterminado,
-        'esMostrador': esMostrador,
         'vigenciaInicio': vigenciaInicio.toIso8601String(),
         if (porcentajeMargen != null) 'porcentajeMargen': porcentajeMargen,
       };

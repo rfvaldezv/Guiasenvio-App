@@ -1,4 +1,10 @@
 import 'dart:convert';
+// ignore_for_file: deprecated_member_use, avoid_web_libraries_in_flutter
+// `dart:html` es la única API que expone `window.postMessage`/'message'
+// tal como esta clase los necesita (ver el porqué abajo). Migrar a
+// `package:web` + `dart:js_interop` es una API distinta (JS interop) que
+// habría que probar en un build Web real antes de tocar este flujo de
+// pagos (Openpay) — se deja pendiente a propósito, no es un descuido.
 import 'dart:html' as html;
 
 /// Corrección (2026-09-05): investigando por qué la tarjeta se quedaba
@@ -26,7 +32,7 @@ class WebMessageBridge {
 
   void escuchar(void Function(String mensajeJson) alRecibirMensaje) {
     detener();
-    final listener = (html.Event evento) {
+    void listener(html.Event evento) {
       final datos = (evento as html.MessageEvent).data;
       if (datos is! String) return;
       // Filtra cualquier otro `postMessage` que no sea el nuestro (pueden
@@ -43,7 +49,8 @@ class WebMessageBridge {
         // No era un mensaje nuestro (no es JSON, o no tiene la forma
         // esperada) — se ignora en silencio, no es un error real.
       }
-    };
+    }
+
     _listener = listener;
     html.window.addEventListener('message', listener);
   }

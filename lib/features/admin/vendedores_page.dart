@@ -3,12 +3,24 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/network/api_exception.dart';
 import '../../core/widgets/error_banner.dart';
+import '../../models/cliente_final.dart';
+import '../../models/segmento_comercial.dart';
 import '../../models/usuario.dart';
+import '../../services/segmentos_comerciales_service.dart';
 import '../../services/usuarios_service.dart';
 import 'alta_usuario_dialog.dart';
+import 'configurar_emisor_fiscal_dialog.dart';
 import 'editar_usuario_dialog.dart';
 
-enum _AccionVendedor { editar, cambiarCorporativo, alternarCorporativo, alternarPuedeRegistrarUsuarios, alternarEstado }
+enum _AccionVendedor {
+  editar,
+  cambiarCorporativo,
+  alternarCorporativo,
+  alternarPuedeRegistrarUsuarios,
+  alternarEstado,
+  cambiarSegmentoPorDefecto,
+  configurarEmisorFiscal,
+}
 
 /// Pantalla exclusiva de Administrador: lista todos los vendedores, muestra
 /// a qué corporativo/agrupador pertenece cada uno, y permite reasignarlo o
@@ -242,7 +254,24 @@ class _VendedoresPageState extends ConsumerState<VendedoresPage> {
       _AccionVendedor.alternarCorporativo => _alternarCorporativo(vendedor),
       _AccionVendedor.alternarPuedeRegistrarUsuarios => _alternarPuedeRegistrarUsuarios(vendedor),
       _AccionVendedor.alternarEstado => _cambiarEstado(vendedor),
+      _AccionVendedor.cambiarSegmentoPorDefecto => _cambiarSegmentoPorDefecto(vendedor),
+      _AccionVendedor.configurarEmisorFiscal => _configurarEmisorFiscal(vendedor),
     };
+  }
+
+  /// CSD y credenciales del PAC propias, para que este vendedor pueda
+  /// facturar a sus propios clientes con su propia razón social — ver
+  /// ConfigurarEmisorFiscalDialog y EmisorFiscalVendedor en el backend.
+  Future<void> _configurarEmisorFiscal(UsuarioDto vendedor) async {
+    final guardado = await showDialog<bool>(
+      context: context,
+      builder: (_) => ConfigurarEmisorFiscalDialog(vendedor: vendedor),
+    );
+    if (guardado != true) return;
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Facturación propia de ${vendedor.nombre} configurada.')));
+    }
   }
 
   Future<void> _abrirAlta() async {
@@ -296,11 +325,58 @@ class _VendedoresPageState extends ConsumerState<VendedoresPage> {
     }
   }
 
+  /// Segmento que se precaptura al abrir "Nuevo cliente" en el Cotizador
+  /// para este vendedor — solo tiene sentido para rol Vendedor (ver
+  /// Usuario.EstablecerSegmentoPorDefecto en el backend). null ("Sin
+  /// definir") es válido: cotizador_page.dart usa L2 Registrado en ese caso.
+  Future<void> _cambiarSegmentoPorDefecto(UsuarioDto vendedor) async {
+    Segmento? seleccion = vendedor.segmentoPorDefecto;
+    final segmentosComerciales = ref.read(segmentosComercialesProvider).valueOrNull ?? const <SegmentoComercialDto>[];
+
+    final confirmado = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: Text('Segmento por defecto de ${vendedor.nombre}'),
+          content: DropdownButtonFormField<Segmento?>(
+            initialValue: seleccion,
+            decoration: const InputDecoration(labelText: 'Segmento por defecto'),
+            items: [
+              const DropdownMenuItem<Segmento?>(value: null, child: Text('Sin definir')),
+              for (final s in segmentosParaSeleccionar(segmentosComerciales, seleccion))
+                DropdownMenuItem<Segmento?>(value: s.codigo, child: Text(s.nombre)),
+            ],
+            onChanged: (valor) => setDialogState(() => seleccion = valor),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancelar')),
+            FilledButton(onPressed: () => Navigator.of(dialogContext).pop(true), child: const Text('Guardar')),
+          ],
+        ),
+      ),
+    );
+
+    if (confirmado != true) return;
+
+    setState(() => _procesando.add(vendedor.id));
+    try {
+      await ref.read(usuariosServiceProvider).establecerSegmentoPorDefecto(vendedor.id, seleccion);
+      await _cargar();
+    } on ApiException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.mensaje)));
+    } finally {
+      if (mounted) setState(() => _procesando.remove(vendedor.id));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final grupos = _gruposFiltrados;
     final independientes = _independientesFiltrados;
     final huboResultados = grupos.isNotEmpty || independientes.isNotEmpty;
+    // Catálogo administrable (ver segmentosComercialesProvider) — para
+    // mostrar el nombre del segmento por defecto de cada vendedor.
+    final segmentosComerciales = ref.watch(segmentosComercialesProvider).valueOrNull ?? const <SegmentoComercialDto>[];
 
     return Scaffold(
       body: _cargando
@@ -345,8 +421,9 @@ class _VendedoresPageState extends ConsumerState<VendedoresPage> {
                     ),
                   )
                 else ...[
-                  for (final grupo in grupos) _seccionGrupo(context, grupo),
-                  if (independientes.isNotEmpty) _seccionIndependientes(context, independientes),
+                  for (final grupo in grupos) _seccionGrupo(context, grupo, segmentosComerciales),
+                  if (independientes.isNotEmpty)
+                    _seccionIndependientes(context, independientes, segmentosComerciales),
                 ],
               ],
             ),
@@ -366,7 +443,7 @@ class _VendedoresPageState extends ConsumerState<VendedoresPage> {
     return Card(
       key: const ValueKey('referidos-pendientes'),
       margin: const EdgeInsets.only(bottom: 16),
-      color: Theme.of(context).colorScheme.primaryContainer.withOpacity(0.35),
+      color: Theme.of(context).colorScheme.primaryContainer.withValues(alpha: 0.35),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -428,7 +505,7 @@ class _VendedoresPageState extends ConsumerState<VendedoresPage> {
 
   /// Sección expandible por corporativo: la tarjeta del propio agrupador
   /// (con sus acciones) seguida de las de sus miembros, indentadas.
-  Widget _seccionGrupo(BuildContext context, _GrupoVendedores grupo) {
+  Widget _seccionGrupo(BuildContext context, _GrupoVendedores grupo, List<SegmentoComercialDto> segmentosComerciales) {
     return Card(
       key: ValueKey('grupo-${grupo.agrupador.id}'),
       margin: const EdgeInsets.only(bottom: 12),
@@ -444,19 +521,20 @@ class _VendedoresPageState extends ConsumerState<VendedoresPage> {
           if (_coincideFiltro(grupo.agrupador))
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-              child: _tarjetaVendedor(context, grupo.agrupador, mostrarLineaCorporativo: false),
+              child: _tarjetaVendedor(context, grupo.agrupador, segmentosComerciales, mostrarLineaCorporativo: false),
             ),
           for (final miembro in grupo.miembros)
             Padding(
               padding: const EdgeInsets.fromLTRB(24, 0, 16, 12),
-              child: _tarjetaVendedor(context, miembro, mostrarLineaCorporativo: false),
+              child: _tarjetaVendedor(context, miembro, segmentosComerciales, mostrarLineaCorporativo: false),
             ),
         ],
       ),
     );
   }
 
-  Widget _seccionIndependientes(BuildContext context, List<UsuarioDto> independientes) {
+  Widget _seccionIndependientes(
+      BuildContext context, List<UsuarioDto> independientes, List<SegmentoComercialDto> segmentosComerciales) {
     return Card(
       key: const ValueKey('grupo-independientes'),
       margin: const EdgeInsets.only(bottom: 12),
@@ -472,14 +550,15 @@ class _VendedoresPageState extends ConsumerState<VendedoresPage> {
           for (final vendedor in independientes)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-              child: _tarjetaVendedor(context, vendedor, mostrarLineaCorporativo: false),
+              child: _tarjetaVendedor(context, vendedor, segmentosComerciales, mostrarLineaCorporativo: false),
             ),
         ],
       ),
     );
   }
 
-  Widget _tarjetaVendedor(BuildContext context, UsuarioDto vendedor, {bool mostrarLineaCorporativo = true}) {
+  Widget _tarjetaVendedor(BuildContext context, UsuarioDto vendedor, List<SegmentoComercialDto> segmentosComerciales,
+      {bool mostrarLineaCorporativo = true}) {
     final procesando = _procesando.contains(vendedor.id);
     final agrupador = _nombreAgrupador(vendedor);
 
@@ -509,7 +588,7 @@ class _VendedoresPageState extends ConsumerState<VendedoresPage> {
                     Chip(
                       label: Text(vendedor.activo ? 'Activo' : 'Inactivo'),
                       backgroundColor:
-                          (vendedor.activo ? Colors.green : Theme.of(context).colorScheme.error).withOpacity(0.15),
+                          (vendedor.activo ? Colors.green : Theme.of(context).colorScheme.error).withValues(alpha: 0.15),
                       labelStyle:
                           TextStyle(color: vendedor.activo ? Colors.green : Theme.of(context).colorScheme.error),
                       visualDensity: VisualDensity.compact,
@@ -525,6 +604,13 @@ class _VendedoresPageState extends ConsumerState<VendedoresPage> {
                       const SizedBox(height: 4),
                       const Chip(
                         label: Text('Puede dar de alta usuarios'),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ],
+                    if (vendedor.segmentoPorDefecto != null) ...[
+                      const SizedBox(height: 4),
+                      Chip(
+                        label: Text('Segmento: ${segmentosComerciales.etiquetaDe(vendedor.segmentoPorDefecto!)}'),
                         visualDensity: VisualDensity.compact,
                       ),
                     ],
@@ -567,6 +653,14 @@ class _VendedoresPageState extends ConsumerState<VendedoresPage> {
                     PopupMenuItem(
                       value: _AccionVendedor.alternarEstado,
                       child: Text(vendedor.activo ? 'Desactivar' : 'Reactivar'),
+                    ),
+                    const PopupMenuItem(
+                      value: _AccionVendedor.cambiarSegmentoPorDefecto,
+                      child: Text('Cambiar segmento por defecto'),
+                    ),
+                    const PopupMenuItem(
+                      value: _AccionVendedor.configurarEmisorFiscal,
+                      child: Text('Facturación propia (CSD/PAC)'),
                     ),
                   ],
                 ),

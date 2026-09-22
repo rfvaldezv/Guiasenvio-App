@@ -1,3 +1,5 @@
+import 'forma_pago.dart';
+
 enum TipoMovimientoCuentaPrepago { recarga, consumo }
 
 TipoMovimientoCuentaPrepago tipoMovimientoCuentaPrepagoFromJson(String valor) => switch (valor) {
@@ -29,6 +31,7 @@ class MovimientoCuentaPrepagoDto {
     required this.concepto,
     required this.guiaId,
     required this.fecha,
+    required this.formaPago,
   });
 
   final String id;
@@ -39,6 +42,9 @@ class MovimientoCuentaPrepagoDto {
   final String? guiaId;
   final DateTime fecha;
 
+  /// Medio por el que entró el dinero — solo en movimientos de tipo recarga.
+  final FormaPago? formaPago;
+
   factory MovimientoCuentaPrepagoDto.fromJson(Map<String, dynamic> json) => MovimientoCuentaPrepagoDto(
         id: json['id'] as String,
         tipo: tipoMovimientoCuentaPrepagoFromJson(json['tipo'] as String),
@@ -47,6 +53,7 @@ class MovimientoCuentaPrepagoDto {
         concepto: json['concepto'] as String,
         guiaId: json['guiaId'] as String?,
         fecha: DateTime.parse(json['fecha'] as String),
+        formaPago: json['formaPago'] == null ? null : formaPagoFromJson(json['formaPago'] as String),
       );
 }
 

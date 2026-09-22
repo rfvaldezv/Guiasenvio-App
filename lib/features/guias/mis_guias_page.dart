@@ -234,7 +234,7 @@ class _MisGuiasPageState extends ConsumerState<MisGuiasPage> {
   Widget _bannerPoolSinFacturar(BuildContext context, PoolFacturacionDto pool) {
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
-      color: Theme.of(context).colorScheme.secondaryContainer.withOpacity(0.35),
+      color: Theme.of(context).colorScheme.secondaryContainer.withValues(alpha: 0.35),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Row(
@@ -278,7 +278,7 @@ class _MisGuiasPageState extends ConsumerState<MisGuiasPage> {
                 ),
                 Chip(
                   label: Text(guia.estado.etiqueta),
-                  backgroundColor: _colorEstado(guia.estado, esquema).withOpacity(0.15),
+                  backgroundColor: _colorEstado(guia.estado, esquema).withValues(alpha: 0.15),
                   labelStyle: TextStyle(color: _colorEstado(guia.estado, esquema)),
                   visualDensity: VisualDensity.compact,
                 ),
@@ -321,9 +321,9 @@ class _MisGuiasPageState extends ConsumerState<MisGuiasPage> {
                         label: const Text('Descargar factura'),
                       )
                     else if (guia.facturada)
-                      Chip(
-                        avatar: const Icon(Icons.check_circle_outline, size: 18),
-                        label: const Text('Factura solicitada'),
+                      const Chip(
+                        avatar: Icon(Icons.check_circle_outline, size: 18),
+                        label: Text('Factura solicitada'),
                         visualDensity: VisualDensity.compact,
                       )
                     else

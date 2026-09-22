@@ -38,12 +38,23 @@ const _filtrosRol = [
   RolUsuario.administrativo,
 ];
 const _filtrosEstado = [null, true, false];
+const _filtrosOrigen = [null, ...OrigenAlta.values];
+const _filtrosVinculado = [null, true, false];
+const _filtrosEmailConfirmado = [null, true, false];
 
 class _UsuariosPageState extends ConsumerState<UsuariosPage> {
   final _busquedaController = TextEditingController();
   Timer? _debounce;
   RolUsuario? _filtroRol;
   bool? _filtroActivo;
+  OrigenAlta? _filtroOrigen;
+  bool? _filtroVinculadoAVendedor;
+  bool? _filtroEmailConfirmado;
+
+  /// Rango de fecha de alta — ambos extremos son inclusivos por día (ver
+  /// UsuariosController.ListarUsuarios), así que no hace falta ajustar horas
+  /// aquí antes de mandarlos al backend.
+  DateTimeRange? _filtroRangoFechaAlta;
 
   bool _cargando = true;
   String? _mensajeError;
@@ -80,6 +91,11 @@ class _UsuariosPageState extends ConsumerState<UsuariosPage> {
             busqueda: _busquedaController.text.trim().isEmpty ? null : _busquedaController.text.trim(),
             rol: _filtroRol,
             activo: _filtroActivo,
+            origen: _filtroOrigen,
+            fechaAltaDesde: _filtroRangoFechaAlta?.start,
+            fechaAltaHasta: _filtroRangoFechaAlta?.end,
+            vinculadoAVendedor: _filtroVinculadoAVendedor,
+            emailConfirmado: _filtroEmailConfirmado,
           );
       if (mounted) setState(() => _usuarios = usuarios);
     } on ApiException catch (e) {
@@ -221,6 +237,45 @@ class _UsuariosPageState extends ConsumerState<UsuariosPage> {
         false => 'Inactivos',
       };
 
+  String _etiquetaVinculado(bool? vinculado) => switch (vinculado) {
+        null => 'Todos',
+        true => 'Con vendedor',
+        false => 'Sin vendedor',
+      };
+
+  String _etiquetaEmailConfirmado(bool? confirmado) => switch (confirmado) {
+        null => 'Todos',
+        true => 'Confirmado',
+        false => 'Sin confirmar',
+      };
+
+  String _formatoFecha(DateTime fecha) =>
+      '${fecha.day.toString().padLeft(2, '0')}/${fecha.month.toString().padLeft(2, '0')}/${fecha.year}';
+
+  String get _etiquetaRangoFechaAlta {
+    final rango = _filtroRangoFechaAlta;
+    if (rango == null) return 'Fecha de alta';
+    return '${_formatoFecha(rango.start)} – ${_formatoFecha(rango.end)}';
+  }
+
+  Future<void> _elegirRangoFechaAlta() async {
+    final ahora = DateTime.now();
+    final rango = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(2020),
+      lastDate: ahora,
+      initialDateRange: _filtroRangoFechaAlta,
+    );
+    if (rango == null) return;
+    setState(() => _filtroRangoFechaAlta = rango);
+    _cargar();
+  }
+
+  void _limpiarRangoFechaAlta() {
+    setState(() => _filtroRangoFechaAlta = null);
+    _cargar();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -277,6 +332,70 @@ class _UsuariosPageState extends ConsumerState<UsuariosPage> {
               ),
             ],
           ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: DropdownButtonFormField<OrigenAlta?>(
+                  initialValue: _filtroOrigen,
+                  decoration: const InputDecoration(labelText: 'Origen del alta'),
+                  items: _filtrosOrigen
+                      .map((o) => DropdownMenuItem<OrigenAlta?>(value: o, child: Text(o?.etiqueta ?? 'Todos')))
+                      .toList(),
+                  onChanged: (valor) {
+                    setState(() => _filtroOrigen = valor);
+                    _cargar();
+                  },
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: DropdownButtonFormField<bool?>(
+                  initialValue: _filtroVinculadoAVendedor,
+                  decoration: const InputDecoration(labelText: 'Vendedor'),
+                  items: _filtrosVinculado
+                      .map((v) => DropdownMenuItem<bool?>(value: v, child: Text(_etiquetaVinculado(v))))
+                      .toList(),
+                  onChanged: (valor) {
+                    setState(() => _filtroVinculadoAVendedor = valor);
+                    _cargar();
+                  },
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: DropdownButtonFormField<bool?>(
+                  initialValue: _filtroEmailConfirmado,
+                  decoration: const InputDecoration(labelText: 'Correo'),
+                  items: _filtrosEmailConfirmado
+                      .map((c) => DropdownMenuItem<bool?>(value: c, child: Text(_etiquetaEmailConfirmado(c))))
+                      .toList(),
+                  onChanged: (valor) {
+                    setState(() => _filtroEmailConfirmado = valor);
+                    _cargar();
+                  },
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _elegirRangoFechaAlta,
+                  icon: const Icon(Icons.date_range_outlined, size: 18),
+                  label: Text(_etiquetaRangoFechaAlta, overflow: TextOverflow.ellipsis),
+                ),
+              ),
+              if (_filtroRangoFechaAlta != null)
+                IconButton(
+                  onPressed: _limpiarRangoFechaAlta,
+                  icon: const Icon(Icons.clear),
+                  tooltip: 'Quitar filtro de fecha',
+                ),
+            ],
+          ),
           const SizedBox(height: 16),
           if (_cargando)
             const Center(child: Padding(padding: EdgeInsets.all(32), child: CircularProgressIndicator()))
@@ -329,7 +448,7 @@ class _UsuariosPageState extends ConsumerState<UsuariosPage> {
                     Chip(
                       label: Text(usuario.activo ? 'Activo' : 'Inactivo'),
                       backgroundColor:
-                          (usuario.activo ? Colors.green : Theme.of(context).colorScheme.error).withOpacity(0.15),
+                          (usuario.activo ? Colors.green : Theme.of(context).colorScheme.error).withValues(alpha: 0.15),
                       labelStyle: TextStyle(color: usuario.activo ? Colors.green : Theme.of(context).colorScheme.error),
                       visualDensity: VisualDensity.compact,
                     ),
@@ -341,7 +460,7 @@ class _UsuariosPageState extends ConsumerState<UsuariosPage> {
                       const SizedBox(height: 4),
                       Chip(
                         label: const Text('Correo sin confirmar'),
-                        backgroundColor: Colors.orange.withOpacity(0.15),
+                        backgroundColor: Colors.orange.withValues(alpha: 0.15),
                         labelStyle: const TextStyle(color: Colors.orange),
                         visualDensity: VisualDensity.compact,
                       ),

@@ -9,10 +9,15 @@ import '../../models/cliente_final.dart';
 import '../../models/cotizacion.dart';
 import '../../models/guia.dart';
 import '../../models/opcion_cotizacion.dart';
+import '../../models/segmento_comercial.dart';
+import '../../models/usuario.dart';
 import '../../services/clientes_service.dart';
 import '../../services/cotizaciones_service.dart';
 import '../../services/guias_service.dart';
+import '../../services/segmentos_comerciales_service.dart';
+import '../../services/usuarios_service.dart';
 import '../guias/pdf_guia_page.dart';
+import '../pagos/desafio_3ds_webview.dart';
 import '../pagos/editar_cliente_dialog.dart';
 import '../pagos/gestionar_metodo_pago_page.dart';
 import '../pagos/tarjeta_openpay_webview.dart';
@@ -84,6 +89,12 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
   ClienteFinalDto? _clienteSeleccionado;
   List<OpcionCotizacionDto> _opciones = [];
 
+  /// Segmento por defecto configurado para este vendedor (ver
+  /// Usuario.SegmentoPorDefecto) — null si no aplica (no es Vendedor, o un
+  /// Administrador no se lo configuró). Se consulta una sola vez, junto con
+  /// [_clientes], en [_cargarDatosIniciales].
+  Segmento? _segmentoPorDefectoVendedor;
+
   /// La opción que el vendedor eligió (ver [_elegirOpcion]) — se conserva
   /// aparte de [_cotizacion] porque CotizacionDto no trae
   /// [OpcionCotizacionDto.soportaRecoleccion], y esa bandera es lo que
@@ -134,21 +145,6 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
 
   String get _vendedorId => ref.read(authControllerProvider).valueOrNull!.usuarioId;
 
-  /// true si quien cotiza debe además cubrirse con el tarifario de mostrador
-  /// como respaldo intermedio (ver [_usuarioAgrupadorIdParaTarifario] y
-  /// ITarifarioRepository.ObtenerAplicableAsync, cuya prioridad es cliente >
-  /// grupo/agrupador > mostrador > predeterminado): Mostrador (legacy) o
-  /// Agente. Un Agente recién registrado depende por default del vendedor
-  /// mostrador reservado, que normalmente no tiene su propio tarifario de
-  /// grupo — así que en la práctica cae aquí, al de mostrador. En cuanto un
-  /// Administrador lo reasigna a un vendedor real CON tarifario propio, ese
-  /// tarifario de grupo gana de todos modos (mayor prioridad), así que esta
-  /// bandera deja de importar para ese caso sin que haya que tocar nada aquí.
-  bool get _esMostrador {
-    final sesion = ref.read(authControllerProvider).valueOrNull;
-    return sesion?.esMostrador == true || sesion?.esAgente == true;
-  }
-
   /// Un Agente nunca elige cliente: el Agente ES el cliente final
   /// (ClienteFinal.UsuarioId, ligado 1:1 desde que se registró) — por eso la
   /// sección de "Cliente" de [_construirFormularioGuia] se oculta por
@@ -156,22 +152,23 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
   /// null (el backend lo resuelve solo a partir del JWT).
   bool get _esAgente => ref.read(authControllerProvider).valueOrNull?.esAgente == true;
 
-  /// El tarifario "de grupo" (ver ITarifarioRepository.ObtenerAplicableAsync)
-  /// está ligado al id del VENDEDOR dueño de la lista de precios negociada,
-  /// nunca al de quien cotiza directamente — así que la clave correcta es:
-  /// el propio id si es un Vendedor independiente (o Administrador, que no
-  /// tiene agrupador), o el id de [SesionUsuario.usuarioAgrupadorId] si
-  /// pertenece a uno (un Agente, o un Vendedor miembro de un grupo/pool) —
-  /// ambos casos heredan el tarifario de SU vendedor, no cotizan con uno
-  /// propio. Mostrador e Invitado no tienen ninguna lista propia ni
-  /// agrupador: Mostrador cae al tarifario de mostrador del proveedor (ver
-  /// [_esMostrador], que sí se manda) e Invitado directo al predeterminado
-  /// (el más costoso).
-  String? get _usuarioAgrupadorIdParaTarifario {
+  /// Segmento comercial que la sesión asume al cotizar/registrar un cliente
+  /// nuevo — el cliente final todavía no hace falta en este punto (es un
+  /// dato de facturación), así que este valor es solo provisional: el
+  /// vendedor/app ya sabe qué segmento está cotizando (el suyo propio, o L1
+  /// Mostrador para quien no tiene cuenta), y si el cliente que finalmente
+  /// se elige tiene otro segmento, el precio se vuelve a resolver al aceptar
+  /// (ver AceptarCotizacionCommand en el backend, que siempre prioriza el
+  /// segmento REAL del cliente). Mostrador (legacy), Agente e Invitado caen
+  /// a L1 Mostrador — el mismo tarifario de "venta sin cuenta" que antes
+  /// cubría a los tres. Un Vendedor usa [_segmentoPorDefectoVendedor] si lo
+  /// tiene configurado (ver Usuario.SegmentoPorDefecto), o L2 Registrado si
+  /// no.
+  Segmento get _segmentoParaCotizar {
     final sesion = ref.read(authControllerProvider).valueOrNull;
-    if (sesion == null || sesion.esMostrador || sesion.esInvitado) return null;
-    if (sesion.usuarioAgrupadorId != null) return sesion.usuarioAgrupadorId;
-    return _vendedorId;
+    if (sesion == null) return SegmentosDeSistema.l2Registrado;
+    if (sesion.esMostrador || sesion.esAgente || sesion.esInvitado) return SegmentosDeSistema.l1Mostrador;
+    return _segmentoPorDefectoVendedor ?? SegmentosDeSistema.l2Registrado;
   }
 
   Future<void> _cargarDatosIniciales() async {
@@ -181,7 +178,20 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
     });
     try {
       final clientes = await ref.read(clientesServiceProvider).listarPorVendedor(_vendedorId);
-      setState(() => _clientes = clientes);
+      Segmento? segmentoPorDefecto;
+      if (ref.read(authControllerProvider).valueOrNull?.rol == RolUsuario.vendedor) {
+        try {
+          final miUsuario = await ref.read(usuariosServiceProvider).obtener(_vendedorId);
+          segmentoPorDefecto = miUsuario.segmentoPorDefecto;
+        } on ApiException {
+          // No es crítico: si falla, se usa el segmento por defecto genérico
+          // (L2 Registrado) al precapturar/cotizar.
+        }
+      }
+      setState(() {
+        _clientes = clientes;
+        _segmentoPorDefectoVendedor = segmentoPorDefecto;
+      });
     } on ApiException catch (e) {
       setState(() => _mensajeError = e.mensaje);
     } finally {
@@ -214,7 +224,13 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
     final emailController = TextEditingController();
     final rfcController = TextEditingController();
     final limiteCreditoController = TextEditingController();
-    TipoPagoCliente tipoPago = TipoPagoCliente.pagoInmediato;
+    final diasCreditoController = TextEditingController();
+    Segmento segmento = _segmentoPorDefectoVendedor ?? SegmentosDeSistema.l2Registrado;
+    // Catálogo ya cargado (ver segmentosComercialesProvider) — solo lectura
+    // puntual aquí (ref.read, no watch: este diálogo no es parte del
+    // build() de la pantalla), para resolver nombre/esquemaLiquidacion de
+    // cada opción sin depender de un switch fijo.
+    final segmentosComerciales = ref.read(segmentosComercialesProvider).valueOrNull ?? const <SegmentoComercialDto>[];
     bool guardando = false;
     String? error;
 
@@ -250,20 +266,26 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
                       decoration: const InputDecoration(labelText: 'RFC (opcional)'),
                     ),
                     const SizedBox(height: 12),
-                    DropdownButtonFormField<TipoPagoCliente>(
-                      initialValue: tipoPago,
-                      decoration: const InputDecoration(labelText: 'Forma de pago'),
-                      items: TipoPagoCliente.values
-                          .map((t) => DropdownMenuItem(value: t, child: Text(t.etiqueta)))
+                    DropdownButtonFormField<Segmento>(
+                      initialValue: segmento,
+                      decoration: const InputDecoration(labelText: 'Segmento'),
+                      items: segmentosParaSeleccionar(segmentosComerciales, segmento)
+                          .map((s) => DropdownMenuItem(value: s.codigo, child: Text(s.nombre)))
                           .toList(),
-                      onChanged: (valor) => setDialogState(() => tipoPago = valor ?? tipoPago),
+                      onChanged: (valor) => setDialogState(() => segmento = valor ?? segmento),
                     ),
-                    if (tipoPago == TipoPagoCliente.credito) ...[
+                    if (segmentosComerciales.porCodigo(segmento)?.esquemaLiquidacion == TipoPagoCliente.credito) ...[
                       const SizedBox(height: 12),
                       TextFormField(
                         controller: limiteCreditoController,
                         keyboardType: const TextInputType.numberWithOptions(decimal: true),
                         decoration: const InputDecoration(labelText: 'Límite de crédito (MXN)'),
+                      ),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: diasCreditoController,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(labelText: 'Días de crédito'),
                       ),
                     ],
                   ],
@@ -289,12 +311,15 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
                                 RegistrarClienteRequest(
                                   razonSocial: razonSocialController.text.trim(),
                                   email: emailController.text.trim(),
-                                  tipoPago: tipoPago,
+                                  segmento: segmento,
                                   vendedorId: _vendedorId,
                                   rfc: rfcController.text.trim().isEmpty ? null : rfcController.text.trim(),
                                   limiteCredito: limiteCreditoController.text.trim().isEmpty
                                       ? null
                                       : double.tryParse(limiteCreditoController.text.trim()),
+                                  diasCredito: diasCreditoController.text.trim().isEmpty
+                                      ? null
+                                      : int.tryParse(diasCreditoController.text.trim()),
                                 ),
                               );
                           if (dialogContext.mounted) Navigator.of(dialogContext).pop(cliente);
@@ -323,6 +348,7 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
     emailController.dispose();
     rfcController.dispose();
     limiteCreditoController.dispose();
+    diasCreditoController.dispose();
 
     if (creado != null) {
       setState(() {
@@ -348,8 +374,7 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
               largoCm: double.parse(_largoController.text.trim()),
               anchoCm: double.parse(_anchoController.text.trim()),
               altoCm: double.parse(_altoController.text.trim()),
-              usuarioAgrupadorId: _usuarioAgrupadorIdParaTarifario,
-              esMostrador: _esMostrador,
+              segmento: _segmentoParaCotizar,
             ),
           );
       if (opciones.isEmpty) {
@@ -406,8 +431,7 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
               largoCm: double.parse(_largoController.text.trim()),
               anchoCm: double.parse(_anchoController.text.trim()),
               altoCm: double.parse(_altoController.text.trim()),
-              usuarioAgrupadorId: _usuarioAgrupadorIdParaTarifario,
-              esMostrador: _esMostrador,
+              segmento: _segmentoParaCotizar,
               // Para un agregador multi-paquetería (Manuable): que se genere
               // la guía real con la MISMA paquetería (y servicio) que el
               // vendedor vio y eligió aquí, no con la más barata del momento
@@ -500,7 +524,7 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
             RegistrarClienteRequest(
               razonSocial: datos.nombre,
               email: datos.email,
-              tipoPago: TipoPagoCliente.pagoInmediato,
+              segmento: SegmentosDeSistema.l1Mostrador,
               vendedorId: _vendedorId,
               esOcasional: true,
             ),
@@ -706,8 +730,25 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
     return confirmado ?? false;
   }
 
+  /// Aviso cliente-side (el backend es quien realmente lo hace cumplir, ver
+  /// AceptarCotizacionCommandHandler) de que el cliente elegido tiene una
+  /// cuenta exclusiva (ver ClienteFinalDto.cuentaExclusivaId) distinta a la
+  /// cuenta de [_opcionElegida] — evita un viaje al servidor solo para
+  /// enterarse de lo mismo que ya se puede saber aquí.
+  bool get _conflictoCuentaExclusiva {
+    final cuentaExclusiva = _clienteSeleccionado?.cuentaExclusivaId;
+    if (cuentaExclusiva == null || _opcionElegida == null) return false;
+    return cuentaExclusiva != _opcionElegida!.cuentaId;
+  }
+
   Future<void> _generarGuia() async {
     if (!_formKeyGuia.currentState!.validate()) return;
+    if (_conflictoCuentaExclusiva) {
+      setState(() => _mensajeError =
+          'El cliente "${_clienteSeleccionado!.razonSocial}" solo puede facturarse contra una cuenta específica, '
+          'distinta a la que elegiste. Regresa y elige la opción de esa cuenta para este cliente.');
+      return;
+    }
 
     // Antes de aceptar/generar, avisarle al vendedor cómo se va a resolver
     // el pago — Crédito y Prepago no tienen NINGUNA pantalla de cobro en el
@@ -744,9 +785,8 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
         if (mounted) setState(() => _cotizacion = cotizacion);
       }
 
-      final guia = await ref.read(guiasServiceProvider).generar(
-            GenerarGuiaRequest(
-              cotizacionId: cotizacion.id,
+      final datosGuia = GenerarGuiaRequest(
+        cotizacionId: cotizacion.id,
               remitenteNombre: _remitenteNombreController.text.trim(),
               remitenteDireccion: _remitenteDireccionController.text.trim(),
               remitenteTelefono: _remitenteTelefonoController.text.trim().isEmpty
@@ -798,8 +838,11 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
                   ? null
                   : double.tryParse(_valorDeclaradoController.text.trim().replaceAll(',', '.')),
               solicitarRecoleccion: _solicitarRecoleccion,
-            ),
-          );
+      );
+
+      final guia = await _generarConManejoDe3ds(datosGuia);
+      if (guia == null) return; // Reto de 3DS cancelado por el usuario — ver _generarConManejoDe3ds.
+
       setState(() {
         _guiaGenerada = guia;
         _paso = _PasoCotizador.confirmada;
@@ -811,6 +854,33 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
       setState(() => _mensajeError = e.mensaje);
     } finally {
       if (mounted) setState(() => _cargandoAccion = false);
+    }
+  }
+
+  /// Certificación Openpay (2026-09-11): llama a GuiasService.generar y, si
+  /// Openpay exige 3D Secure (ApiException.requiere3ds — ver
+  /// Openpay3dsRequeridoException en el backend), abre el reto del banco en
+  /// Desafio3dsWebView y, si el cliente lo completa, reintenta con
+  /// GuiasService.confirmarPago3ds mandando el MISMO [datosGuia] más el
+  /// cargoId que venía en el 402 (nunca se genera un cargo nuevo). Cualquier
+  /// otro ApiException (incluido un eventual rechazo tras el reto, o un
+  /// segundo requiere3ds) se deja subir tal cual para que lo capture el
+  /// try/catch de [_generarGuia].
+  ///
+  /// Regresa `null` si el usuario cierra la pantalla del banco sin terminar
+  /// el reto (no es un error: simplemente no se generó nada todavía y el
+  /// vendedor puede volver a intentar el mismo botón).
+  Future<GuiaDto?> _generarConManejoDe3ds(GenerarGuiaRequest datosGuia) async {
+    try {
+      return await ref.read(guiasServiceProvider).generar(datosGuia);
+    } on ApiException catch (e) {
+      if (!e.requiere3ds || e.challengeUrl == null || e.cargoId == null) rethrow;
+      if (!mounted) return null;
+
+      final completado = await Desafio3dsWebView.abrir(context, e.challengeUrl!);
+      if (completado != true || !mounted) return null;
+
+      return await ref.read(guiasServiceProvider).confirmarPago3ds(datosGuia, e.cargoId!);
     }
   }
 
@@ -1297,6 +1367,14 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
                     ],
                   ],
                 ),
+                if (_conflictoCuentaExclusiva) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    'El cliente "${_clienteSeleccionado!.razonSocial}" solo puede facturarse contra una cuenta '
+                    'específica, distinta a la que elegiste. Regresa y elige la opción de esa cuenta para este cliente.',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.error),
+                  ),
+                ],
                 const SizedBox(height: 20),
               ],
               if (_opcionElegida?.soportaRecoleccion == true) ...[

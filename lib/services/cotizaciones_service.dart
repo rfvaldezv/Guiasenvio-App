@@ -136,11 +136,17 @@ class CotizacionesService {
   /// [clienteFinalId] null es válido: lo usa un Agente, que nunca elige
   /// cliente — el backend lo resuelve solo a partir del JWT (el Agente ES
   /// el cliente final, ver AceptarCotizacionCommand).
-  Future<CotizacionDto> aceptar(String id, String? clienteFinalId) async {
+  ///
+  /// [precioManual]: precio de venta capturado a mano (sin IVA). El backend
+  /// lo rechaza si es menor al sugerido para el cliente.
+  Future<CotizacionDto> aceptar(String id, String? clienteFinalId, {double? precioManual}) async {
     try {
       final respuesta = await _dio.post<Map<String, dynamic>>(
         '/cotizaciones/$id/aceptar',
-        data: {if (clienteFinalId != null) 'clienteFinalId': clienteFinalId},
+        data: {
+          if (clienteFinalId != null) 'clienteFinalId': clienteFinalId,
+          if (precioManual != null) 'precioManual': precioManual,
+        },
       );
       return CotizacionDto.fromJson(respuesta.data!);
     } on DioException catch (e) {

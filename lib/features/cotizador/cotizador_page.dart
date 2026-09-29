@@ -70,6 +70,11 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
   final _contenidoController = TextEditingController();
   final _valorDeclaradoController = TextEditingController();
 
+  /// Precio de venta capturado a mano (opcional, sin IVA) — debe ser mayor
+  /// o igual al sugerido; el backend lo vuelve a validar al aceptar contra el
+  /// precio del segmento real del cliente (ver AceptarCotizacionCommand).
+  final _precioManualController = TextEditingController();
+
   _PasoCotizador _paso = _PasoCotizador.formulario;
   bool _cargandoDatosIniciales = true;
   bool _cargandoAccion = false;
@@ -140,6 +145,7 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
     _destinatarioEmailController.dispose();
     _contenidoController.dispose();
     _valorDeclaradoController.dispose();
+    _precioManualController.dispose();
     super.dispose();
   }
 
@@ -673,7 +679,7 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
   /// pase, ya que el cobro real sigue pasando del lado del servidor al
   /// generar.
   Future<bool> _confirmarPagoAntesDeGenerar(ClienteFinalDto cliente) async {
-    final costo = _cotizacion!.precioCotizado;
+    final costo = _precioACobrar;
     String titulo;
     String mensaje;
     var alcanza = true;
@@ -781,7 +787,9 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
       var cotizacion = _cotizacion!;
       if (cotizacion.estado != EstadoCotizacion.aceptada) {
         final clienteFinalId = _esAgente ? null : _clienteSeleccionado?.id;
-        cotizacion = await ref.read(cotizacionesServiceProvider).aceptar(cotizacion.id, clienteFinalId);
+        cotizacion = await ref
+            .read(cotizacionesServiceProvider)
+            .aceptar(cotizacion.id, clienteFinalId, precioManual: _esAgente ? null : _precioManual);
         if (mounted) setState(() => _cotizacion = cotizacion);
       }
 
@@ -921,7 +929,18 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
     _destinatarioEmailController.clear();
     _contenidoController.clear();
     _valorDeclaradoController.clear();
+    _precioManualController.clear();
   }
+
+  /// Precio capturado a mano, o null si el campo está vacío / no es válido.
+  double? get _precioManual {
+    final texto = _precioManualController.text.trim().replaceAll(',', '').replaceAll(r'$', '');
+    if (texto.isEmpty) return null;
+    return double.tryParse(texto);
+  }
+
+  /// Lo que se le va a cobrar al cliente: el capturado a mano o el sugerido.
+  double get _precioACobrar => _precioManual ?? _cotizacion!.precioCotizado;
 
   @override
   Widget build(BuildContext context) {
@@ -1142,6 +1161,12 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
     // se muestra como su propia línea, no oculto dentro del nombre.
     final servicioMostrado = _humanizarServicio(opcion.servicio);
     final procesandoEstaOpcion = _claveOpcionProcesando == _claveOpcion(opcion);
+    // Precio sugerido de reventa para el cliente seleccionado (ver
+    // ClienteFinalDto.porcentajeReventa/calcularPrecioReventa) — null para la
+    // inmensa mayoría de los clientes, que no revenden nada. Puramente
+    // informativo para el vendedor: no cambia opcion.precio ni lo que se le
+    // cobra a este cliente.
+    final precioReventa = _clienteSeleccionado?.calcularPrecioReventa(opcion.precio);
     // Corrección: esto antes era un ListTile (leading/title/subtitle/trailing)
     // — Material le impone una altura fija según si el tile es de una o dos
     // líneas, y esa altura fija se quedó corta al agregarle el ícono de la
@@ -1211,6 +1236,28 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
                       ],
                     ),
                   ],
+                  // Peso por el que se cobra (el mayor entre real y
+                  // volumétrico, redondeado al kilo) — así cobran las
+                  // paqueterías; se muestra siempre para que el vendedor vea
+                  // por qué una caja ligera pero grande cuesta más.
+                  if (opcion.pesoFacturableKg != null) ...[
+                    const SizedBox(height: 2),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.scale_outlined, size: 13, color: Theme.of(context).colorScheme.onSurfaceVariant),
+                        const SizedBox(width: 3),
+                        Flexible(
+                          child: Text(
+                            'Se cobra por ${_formatoKg(opcion.pesoFacturableKg!)} kg'
+                            '${opcion.pesoVolumetricoKg != null ? ' · volumétrico ${_formatoKg(opcion.pesoVolumetricoKg!)} kg' : ''}',
+                            style: Theme.of(context).textTheme.bodySmall,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                   const SizedBox(height: 2),
                   Text(
                     procesandoEstaOpcion ? 'Procesando…' : opcion.cuentaAlias,
@@ -1230,6 +1277,16 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
                   _formatoMoneda.format(opcion.precio),
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
                 ),
+                if (precioReventa != null) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    'Reventa: ${_formatoMoneda.format(precioReventa)}',
+                    style: Theme.of(context)
+                        .textTheme
+                        .bodySmall
+                        ?.copyWith(color: Theme.of(context).colorScheme.primary, fontWeight: FontWeight.w500),
+                  ),
+                ],
                 const SizedBox(height: 6),
                 SizedBox(
                   height: 32,
@@ -1537,6 +1594,35 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
                   prefixText: '\$ ',
                 ),
               ),
+              if (!_esAgente) ...[
+                const SizedBox(height: 20),
+                Text('Precio de venta', style: Theme.of(context).textTheme.titleSmall),
+                const SizedBox(height: 8),
+                TextFormField(
+                  controller: _precioManualController,
+                  enabled: _cotizacion?.estado != EstadoCotizacion.aceptada,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  autovalidateMode: AutovalidateMode.onUserInteraction,
+                  decoration: InputDecoration(
+                    labelText: 'Precio a cobrar (opcional, sin IVA)',
+                    prefixText: '\$ ',
+                    helperText: 'Sugerido: ${_formatoMoneda.format(_cotizacion!.precioCotizado)}. '
+                        'Puedes cobrar más, nunca menos. Vacío = sugerido.',
+                    helperMaxLines: 2,
+                  ),
+                  validator: (v) {
+                    final texto = (v ?? '').trim();
+                    if (texto.isEmpty) return null;
+                    final precio = _precioManual;
+                    if (precio == null || precio <= 0) return 'Captura un número válido, p. ej. 250.00';
+                    if (precio + 0.004 < _cotizacion!.precioCotizado) {
+                      return 'No puede ser menor al sugerido (${_formatoMoneda.format(_cotizacion!.precioCotizado)}).';
+                    }
+                    return null;
+                  },
+                  onChanged: (_) => setState(() {}),
+                ),
+              ],
               const SizedBox(height: 20),
               if (_clienteSeleccionado?.tipoPago == TipoPagoCliente.pagoInmediato &&
                   _clienteSeleccionado?.tieneTarjetaGuardada != true) ...[
@@ -1704,3 +1790,6 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
     );
   }
 }
+
+/// Kilos sin decimales de más (7 → "7", 4.59 → "4.59").
+String _formatoKg(double kg) => NumberFormat('#,##0.##', 'es_MX').format(kg);

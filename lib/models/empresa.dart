@@ -17,6 +17,7 @@ class EmpresaDto {
     required this.rfc,
     required this.regimenFiscal,
     required this.tieneCsdConfigurado,
+    this.tasaIva = 0.16,
   });
 
   final String id;
@@ -44,6 +45,10 @@ class EmpresaDto {
   /// contraseña misma (ni cifrada ni en texto plano), solo esta bandera.
   final bool tieneCsdConfigurado;
 
+  /// Tasa de IVA vigente como fracción (0.16 = 16%) — único lugar de donde la
+  /// plataforma toma el IVA (facturas nuevas, CFDI y matrices con IVA).
+  final double tasaIva;
+
   factory EmpresaDto.fromJson(Map<String, dynamic> json) => EmpresaDto(
         id: json['id'] as String,
         nombreComercial: json['nombreComercial'] as String,
@@ -60,5 +65,6 @@ class EmpresaDto {
         rfc: json['rfc'] as String,
         regimenFiscal: json['regimenFiscal'] as String,
         tieneCsdConfigurado: json['tieneCsdConfigurado'] as bool,
+        tasaIva: (json['tasaIva'] as num?)?.toDouble() ?? 0.16,
       );
 }

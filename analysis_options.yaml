@@ -1,5 +1,10 @@
 include: package:flutter_lints/flutter.yaml
 
+analyzer:
+  exclude:
+    # Respaldos de verificar_cambios_claude.ps1: copias de archivos, no codigo del proyecto.
+    - _claude_cambios/**
+
 linter:
   rules:
     prefer_single_quotes: true

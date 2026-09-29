@@ -46,12 +46,15 @@ extension PeriodoCorteJson on PeriodoCorte {
 /// el bono que cobra quien recomendó al vendedor que vendió esa guía (ver
 /// Usuario.ReferidoPorVendedorId / BonoReferidoEventHandler). Comparten toda
 /// la infraestructura de reportes/autorizar/pagar — solo cambia este campo
-/// y, en un bono, [ComisionDto.vendedorReferidoId].
-enum OrigenComision { ventaPropia, bonoReferido }
+/// y, en un bono, [ComisionDto.vendedorReferidoId]. ComisionJerarquica es
+/// la comisión de un ancestro (Usuario.PorcentajeComisionSobreEquipo) sobre
+/// lo que vende su red hacia abajo — ver [ComisionDto.vendedorSubordinadoId].
+enum OrigenComision { ventaPropia, bonoReferido, comisionJerarquica }
 
 OrigenComision origenComisionFromJson(String valor) => switch (valor) {
       'VentaPropia' => OrigenComision.ventaPropia,
       'BonoReferido' => OrigenComision.bonoReferido,
+      'ComisionJerarquica' => OrigenComision.comisionJerarquica,
       _ => throw ArgumentError('OrigenComision desconocido: $valor'),
     };
 
@@ -59,11 +62,13 @@ extension OrigenComisionJson on OrigenComision {
   String toJson() => switch (this) {
         OrigenComision.ventaPropia => 'VentaPropia',
         OrigenComision.bonoReferido => 'BonoReferido',
+        OrigenComision.comisionJerarquica => 'ComisionJerarquica',
       };
 
   String get etiqueta => switch (this) {
         OrigenComision.ventaPropia => 'Venta propia',
         OrigenComision.bonoReferido => 'Bono por recomendación',
+        OrigenComision.comisionJerarquica => 'Comisión de equipo',
       };
 }
 
@@ -140,6 +145,7 @@ class ComisionDto {
     required this.fechaPago,
     this.origen = OrigenComision.ventaPropia,
     this.vendedorReferidoId,
+    this.vendedorSubordinadoId,
   });
 
   final String id;
@@ -163,6 +169,10 @@ class ComisionDto {
   /// cuya guía disparó este bono (quien lo cobra sigue siendo [vendedorId]).
   final String? vendedorReferidoId;
 
+  /// Solo presente cuando [origen] es ComisionJerarquica: el vendedor de la
+  /// red (hacia abajo) que vendió la guía que generó esta comisión.
+  final String? vendedorSubordinadoId;
+
   factory ComisionDto.fromJson(Map<String, dynamic> json) => ComisionDto(
         id: json['id'] as String,
         vendedorId: json['vendedorId'] as String,
@@ -177,6 +187,7 @@ class ComisionDto {
         fechaPago: json['fechaPago'] == null ? null : DateTime.parse(json['fechaPago'] as String),
         origen: json['origen'] == null ? OrigenComision.ventaPropia : origenComisionFromJson(json['origen'] as String),
         vendedorReferidoId: json['vendedorReferidoId'] as String?,
+        vendedorSubordinadoId: json['vendedorSubordinadoId'] as String?,
       );
 }
 

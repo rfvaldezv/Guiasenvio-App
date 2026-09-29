@@ -141,7 +141,7 @@ class _UsuariosPageState extends ConsumerState<UsuariosPage> {
   Future<void> _editar(UsuarioDto usuario) async {
     final actualizado = await showDialog<UsuarioDto>(
       context: context,
-      builder: (_) => EditarUsuarioDialog(usuario: usuario),
+      builder: (_) => EditarUsuarioDialog(usuario: usuario, vendedores: _vendedoresParaCorporativo),
     );
     if (actualizado == null) return;
     if (mounted) {
@@ -193,6 +193,65 @@ class _UsuariosPageState extends ConsumerState<UsuariosPage> {
       );
     }
     _cargar();
+  }
+
+  /// Nombre del vendedor que recomendó a [usuario] — mismo criterio que
+  /// vendedores_page.dart._nombreReferidor, reusando el catálogo de
+  /// vendedores ya cargado para el selector de corporativo del alta.
+  String _nombreReferidor(UsuarioDto usuario) {
+    final referidorId = usuario.referidoPorVendedorId;
+    if (referidorId == null) return 'N/A';
+    final referidor = _vendedoresParaCorporativo.where((v) => v.id == referidorId).toList();
+    return referidor.isEmpty ? 'Vendedor #${referidorId.substring(0, 8)}' : referidor.first.nombre;
+  }
+
+  /// Esquema + monto del bono por recomendación — 'N/A' si [usuario] no fue
+  /// recomendado por nadie (ver Usuario.TipoBonoReferido/MontoBonoReferido
+  /// en el backend). El esquema no cambia después del alta (solo se
+  /// aprueba/rechaza, ver AprobarReferidoCommand/RechazarReferidoCommand),
+  /// así que este texto es de solo lectura.
+  String _formatoBono(UsuarioDto usuario) {
+    if (usuario.referidoPorVendedorId == null) return 'N/A';
+    final esquema = usuario.tipoBonoReferido?.etiqueta ?? 'N/A';
+    final monto = usuario.montoBonoReferido;
+    final montoTexto = monto == null
+        ? 'N/A'
+        : (usuario.tipoBonoReferido == TipoBonoReferido.porcentaje
+            ? '${monto.toStringAsFixed(0)}%'
+            : '\$${monto.toStringAsFixed(2)}');
+    return '$esquema · $montoTexto';
+  }
+
+  /// Complementa al checkbox del alta (ver Usuario.EsCorporativo) — antes
+  /// solo se podía tocar desde "Vendedores"; ahora también desde aquí, sin
+  /// duplicar el candado de dueño (mismo endpoint,
+  /// UsuariosController.MarcarCorporativo).
+  Future<void> _alternarCorporativo(UsuarioDto usuario) async {
+    setState(() => _procesando.add(usuario.id));
+    try {
+      await ref.read(usuariosServiceProvider).marcarCorporativo(usuario.id, !usuario.esCorporativo);
+      await _cargar();
+    } on ApiException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.mensaje)));
+    } finally {
+      if (mounted) setState(() => _procesando.remove(usuario.id));
+    }
+  }
+
+  /// Complementa al checkbox del alta (ver Usuario.PuedeRegistrarUsuarios) —
+  /// ver [_alternarCorporativo].
+  Future<void> _alternarPuedeRegistrarUsuarios(UsuarioDto usuario) async {
+    setState(() => _procesando.add(usuario.id));
+    try {
+      await ref
+          .read(usuariosServiceProvider)
+          .establecerPuedeRegistrarUsuarios(usuario.id, !usuario.puedeRegistrarUsuarios);
+      await _cargar();
+    } on ApiException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.mensaje)));
+    } finally {
+      if (mounted) setState(() => _procesando.remove(usuario.id));
+    }
   }
 
   Future<void> _cambiarEstado(UsuarioDto usuario) async {
@@ -456,6 +515,10 @@ class _UsuariosPageState extends ConsumerState<UsuariosPage> {
                       const SizedBox(height: 4),
                       const Chip(label: Text('Corporativo / pool'), visualDensity: VisualDensity.compact),
                     ],
+                    if (usuario.rol == RolUsuario.vendedor && usuario.puedeRegistrarUsuarios) ...[
+                      const SizedBox(height: 4),
+                      const Chip(label: Text('Puede dar de alta'), visualDensity: VisualDensity.compact),
+                    ],
                     if (!usuario.emailConfirmado) ...[
                       const SizedBox(height: 4),
                       Chip(
@@ -480,6 +543,19 @@ class _UsuariosPageState extends ConsumerState<UsuariosPage> {
                         for (final permiso in usuario.permisosAdministrativos)
                           Chip(label: Text(permiso.etiqueta), visualDensity: VisualDensity.compact),
                       ],
+              ),
+            ],
+            // Recomendación (ver Usuario.ReferidoPorVendedorId) — se muestra
+            // siempre para un Vendedor, con "N/A" cuando nadie lo recomendó,
+            // en vez de desaparecer del todo como pasaba antes (el único
+            // lugar donde se veía era el banner de "Recomendaciones
+            // pendientes" en Vendedores, y solo mientras seguía pendiente).
+            if (usuario.rol == RolUsuario.vendedor) ...[
+              const SizedBox(height: 8),
+              Text(
+                'Recomendado por: ${_nombreReferidor(usuario)} · Bono: ${_formatoBono(usuario)}'
+                '${usuario.estadoReferido != null ? ' · ${usuario.estadoReferido!.etiqueta}' : ''}',
+                style: Theme.of(context).textTheme.bodySmall,
               ),
             ],
             const SizedBox(height: 12),
@@ -517,6 +593,22 @@ class _UsuariosPageState extends ConsumerState<UsuariosPage> {
                       onPressed: procesando ? null : () => _reasignarVendedor(usuario),
                       icon: const Icon(Icons.groups_outlined, size: 18),
                       label: const Text('Reasignar vendedor'),
+                    ),
+                  ],
+                  if (usuario.rol == RolUsuario.vendedor) ...[
+                    const SizedBox(width: 8),
+                    TextButton.icon(
+                      onPressed: procesando ? null : () => _alternarCorporativo(usuario),
+                      icon: const Icon(Icons.groups_2_outlined, size: 18),
+                      label: Text(usuario.esCorporativo ? 'Quitar corporativo' : 'Marcar corporativo'),
+                    ),
+                    const SizedBox(width: 8),
+                    TextButton.icon(
+                      onPressed: procesando ? null : () => _alternarPuedeRegistrarUsuarios(usuario),
+                      icon: const Icon(Icons.person_add_alt_1_outlined, size: 18),
+                      label: Text(
+                        usuario.puedeRegistrarUsuarios ? 'Quitar alta de usuarios' : 'Permitir alta de usuarios',
+                      ),
                     ),
                   ],
                   if (usuario.rol == RolUsuario.administrativo) ...[

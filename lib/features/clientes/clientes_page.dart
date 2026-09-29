@@ -14,6 +14,7 @@ import '../../services/segmentos_comerciales_service.dart';
 import '../../services/usuarios_service.dart';
 import '../pagos/editar_cliente_dialog.dart';
 import '../pagos/gestionar_metodo_pago_page.dart';
+import 'alta_cliente_dialog.dart';
 
 /// Pantalla "Clientes" del menú lateral: promueve a pantalla propia la
 /// edición de datos de cliente que antes solo vivía dentro del Cotizador
@@ -39,7 +40,7 @@ class ClientesPage extends ConsumerWidget {
     if (sesion == null) return const SizedBox.shrink();
 
     if (sesion.esAdministrador) return const _ClientesAdmin();
-    if (sesion.rol == RolUsuario.vendedor) return const _ClientesAutocarga(miEquipo: true);
+    if (sesion.rol == RolUsuario.vendedor) return _ClientesAutocarga(miEquipo: true, vendedorId: sesion.usuarioId);
     // Agente/Mostrador: sus propios clientes son los que él mismo dio de
     // alta (ClienteFinal.VendedorId == su propio usuarioId — ver la nota de
     // diseño en ObtenerDashboardVendedorQuery sobre por qué un Agente nunca
@@ -51,13 +52,15 @@ class ClientesPage extends ConsumerWidget {
 /// Vendedor o Agente/Mostrador: la lista se carga sola al entrar, sin elegir
 /// nada primero.
 class _ClientesAutocarga extends ConsumerStatefulWidget {
-  const _ClientesAutocarga({required this.miEquipo, this.vendedorId});
-
+  const _ClientesAutocarga({required this.miEquipo, required this.vendedorId});
   /// true → Vendedor, usa listarMiEquipo() (él + su equipo). false →
   /// Agente/Mostrador, usa listarPorVendedor([vendedorId]) (siempre su
   /// propio id).
   final bool miEquipo;
-  final String? vendedorId;
+
+  /// Siempre el usuario autenticado: se usa para listar (Agente/Mostrador)
+  /// y como vendedor fijo de los clientes que dé de alta desde aquí.
+  final String vendedorId;
 
   @override
   ConsumerState<_ClientesAutocarga> createState() => _ClientesAutocargaState();
@@ -82,7 +85,7 @@ class _ClientesAutocargaState extends ConsumerState<_ClientesAutocarga> {
     try {
       final clientes = widget.miEquipo
           ? await ref.read(clientesServiceProvider).listarMiEquipo()
-          : await ref.read(clientesServiceProvider).listarPorVendedor(widget.vendedorId!);
+          : await ref.read(clientesServiceProvider).listarPorVendedor(widget.vendedorId);
       if (mounted) setState(() => _clientes = clientes);
     } on ApiException catch (e) {
       if (mounted) setState(() => _mensajeError = e.mensaje);
@@ -97,13 +100,38 @@ class _ClientesAutocargaState extends ConsumerState<_ClientesAutocarga> {
     if (_mensajeError != null) {
       return Padding(padding: const EdgeInsets.all(16), child: ErrorBanner(mensaje: _mensajeError!));
     }
-    return _ListaClientes(
-      clientes: _clientes,
-      onRefrescar: _cargar,
-      onClienteActualizado: (actualizado) => setState(() {
-        _clientes = _clientes.map((c) => c.id == actualizado.id ? actualizado : c).toList();
-      }),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: FilledButton.tonalIcon(
+              onPressed: _nuevoCliente,
+              icon: const Icon(Icons.person_add_alt_1),
+              label: const Text('Nuevo cliente'),
+            ),
+          ),
+        ),
+        Expanded(
+          child: _ListaClientes(
+            clientes: _clientes,
+            onRefrescar: _cargar,
+            onClienteActualizado: (actualizado) => setState(() {
+              _clientes = _clientes.map((c) => c.id == actualizado.id ? actualizado : c).toList();
+            }),
+          ),
+        ),
+      ],
     );
+  }
+
+  Future<void> _nuevoCliente() async {
+    final creado = await mostrarAltaClienteDialog(context, vendedorIdFijo: widget.vendedorId);
+    if (creado == null || !mounted) return;
+    setState(() => _clientes = [..._clientes, creado]);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Cliente "${creado.razonSocial}" dado de alta.')));
   }
 }
 
@@ -163,6 +191,21 @@ class _ClientesAdminState extends ConsumerState<_ClientesAdmin> {
     }
   }
 
+  /// Alta de cliente eligiendo el vendedor en el diálogo (preseleccionado el
+  /// que se está viendo). Si se liga a otro vendedor, se cambia a su cartera
+  /// para que el cliente nuevo quede a la vista.
+  Future<void> _nuevoCliente() async {
+    final creado = await mostrarAltaClienteDialog(context, vendedorInicialId: _vendedorId);
+    if (creado == null || !mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Cliente "${creado.razonSocial}" dado de alta.')));
+    if (creado.vendedorId == _vendedorId) {
+      setState(() => _clientes = [..._clientes, creado]);
+    } else {
+      setState(() => _vendedorId = creado.vendedorId);
+      await _cargarClientes(creado.vendedorId);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Column(
@@ -174,15 +217,31 @@ class _ClientesAdminState extends ConsumerState<_ClientesAdmin> {
               ? const LinearProgressIndicator()
               : _vendedores.isEmpty
                   ? const Text('Todavía no hay vendedores registrados.')
-                  : DropdownButtonFormField<String>(
-                      initialValue: _vendedorId,
-                      isExpanded: true,
-                      decoration: const InputDecoration(labelText: 'Vendedor', prefixIcon: Icon(Icons.groups_outlined)),
-                      items: _vendedores.map((v) => DropdownMenuItem(value: v.id, child: Text(v.nombre))).toList(),
-                      onChanged: (valor) {
-                        setState(() => _vendedorId = valor);
-                        if (valor != null) _cargarClientes(valor);
-                      },
+                  : Row(
+                      children: [
+                        Expanded(
+                          child: DropdownButtonFormField<String>(
+                            // La key obliga a redibujar cuando _vendedorId
+                            // cambia por código (alta de un cliente de otro
+                            // vendedor, ver _nuevoCliente).
+                            key: ValueKey('vendedor-$_vendedorId'),
+                            initialValue: _vendedorId,
+                            isExpanded: true,
+                            decoration: const InputDecoration(labelText: 'Vendedor', prefixIcon: Icon(Icons.groups_outlined)),
+                            items: _vendedores.map((v) => DropdownMenuItem(value: v.id, child: Text(v.nombre))).toList(),
+                            onChanged: (valor) {
+                              setState(() => _vendedorId = valor);
+                              if (valor != null) _cargarClientes(valor);
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        FilledButton.tonalIcon(
+                          onPressed: _nuevoCliente,
+                          icon: const Icon(Icons.person_add_alt_1),
+                          label: const Text('Nuevo cliente'),
+                        ),
+                      ],
                     ),
         ),
         if (_mensajeError != null) Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: ErrorBanner(mensaje: _mensajeError!)),
@@ -287,6 +346,14 @@ class _ListaClientesState extends ConsumerState<_ListaClientes> {
     // para el filtro por segmento y para mostrar el nombre de cada cliente,
     // en vez de un switch fijo por enum.
     final segmentosComerciales = ref.watch(segmentosComercialesProvider).valueOrNull ?? const <SegmentoComercialDto>[];
+    // El endpoint de porcentaje-reventa autoriza solo Vendedor/Administrador
+    // (ver ClientesController.ActualizarPorcentajeReventa) — un
+    // Agente/Mostrador no debe ver la acción, o el tap terminaría en un 403.
+    final rol = ref.watch(authControllerProvider).valueOrNull?.rol;
+    final puedeEditarReventa = rol == RolUsuario.vendedor || rol == RolUsuario.administrador;
+    // % de utilidad propio del cliente: cambia lo que se le cobra, por eso
+    // solo Administrador (ver ClientesController.EstablecerPorcentajeMargen).
+    final puedeEditarMargen = rol == RolUsuario.administrador;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -399,6 +466,32 @@ class _ListaClientesState extends ConsumerState<_ListaClientes> {
                                   : 'Cuenta exclusiva (ninguna)',
                               onPressed: () => _asignarCuentaExclusiva(cliente),
                             ),
+                            if (puedeEditarReventa)
+                              IconButton(
+                                icon: Icon(
+                                  Icons.percent,
+                                  color: cliente.porcentajeReventa != null
+                                      ? Theme.of(context).colorScheme.primary
+                                      : Colors.grey,
+                                ),
+                                tooltip: cliente.porcentajeReventa != null
+                                    ? 'Reventa: ${cliente.porcentajeReventa!.toStringAsFixed(0)}%'
+                                    : 'Porcentaje de reventa (sin capturar)',
+                                onPressed: () => _porcentajeReventa(cliente),
+                              ),
+                            if (puedeEditarMargen)
+                              IconButton(
+                                icon: Icon(
+                                  Icons.trending_up,
+                                  color: cliente.porcentajeMargenPersonalizado != null
+                                      ? Theme.of(context).colorScheme.primary
+                                      : Colors.grey,
+                                ),
+                                tooltip: cliente.porcentajeMargenPersonalizado != null
+                                    ? 'Utilidad propia: ${_formatearPorcentaje(cliente.porcentajeMargenPersonalizado!)}% sobre costo'
+                                    : 'Utilidad propia (usa la de su segmento)',
+                                onPressed: () => _porcentajeMargen(cliente),
+                              ),
                           ],
                         ),
                         onTap: () => _editar(cliente),
@@ -639,6 +732,178 @@ class _ListaClientesState extends ConsumerState<_ListaClientes> {
       }
     }
   }
+
+  /// Fija (o quita) el % de reventa que este cliente aplica sobre lo que se
+  /// le cobra, para poder mostrarle su propio precio de reventa y utilidad
+  /// desde su app — ver ClientesService.actualizarPorcentajeReventa y
+  /// ClienteFinal.EstablecerPorcentajeReventa en el backend. Puramente
+  /// informativo: no cambia el Tarifario/Segmento de este cliente ni lo que
+  /// se le factura. A diferencia de [_cambiarSegmento]/[_asignarCuentaExclusiva],
+  /// el endpoint regresa el cliente ya actualizado, así que no hace falta
+  /// volver a consultarlo después.
+  Future<void> _porcentajeReventa(ClienteFinalDto cliente) async {
+    final porcentajeController = TextEditingController(
+      text: cliente.porcentajeReventa == null ? '' : _formatearPorcentaje(cliente.porcentajeReventa!),
+    );
+    bool guardando = false;
+    String? error;
+
+    final actualizado = await showDialog<ClienteFinalDto>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: Text('Porcentaje de reventa — ${cliente.razonSocial}'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (error != null) ErrorBanner(mensaje: error!),
+                const Text(
+                  'Para clientes que a su vez revenden el servicio a sus propios clientes. No afecta el segmento '
+                  'ni lo que se le cobra a este cliente — solo es el dato que su propia app usa para sugerirle un '
+                  'precio de reventa y su utilidad. Déjalo vacío si este cliente no revende.',
+                ),
+                const SizedBox(height: 16),
+                TextFormField(
+                  controller: porcentajeController,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(labelText: 'Porcentaje de reventa (opcional)', suffixText: '%'),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: guardando ? null : () => Navigator.of(dialogContext).pop(),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: guardando
+                  ? null
+                  : () async {
+                      final texto = porcentajeController.text.trim();
+                      double? porcentaje;
+                      if (texto.isNotEmpty) {
+                        porcentaje = double.tryParse(texto);
+                        if (porcentaje == null || porcentaje < 0 || porcentaje > 100) {
+                          setDialogState(() => error = 'Debe ser un número entre 0 y 100.');
+                          return;
+                        }
+                      }
+                      setDialogState(() {
+                        guardando = true;
+                        error = null;
+                      });
+                      try {
+                        final resultado = await ref
+                            .read(clientesServiceProvider)
+                            .actualizarPorcentajeReventa(cliente.id, porcentaje: porcentaje);
+                        if (dialogContext.mounted) Navigator.of(dialogContext).pop(resultado);
+                      } on ApiException catch (e) {
+                        setDialogState(() {
+                          guardando = false;
+                          error = e.mensaje;
+                        });
+                      }
+                    },
+              child: guardando
+                  ? const SizedBox(height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Text('Guardar'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    porcentajeController.dispose();
+    if (actualizado != null) widget.onClienteActualizado(actualizado);
+  }
+
+  /// Fija (o quita) el % de utilidad propio del cliente sobre el costo del
+  /// proveedor sin IVA — gana sobre el de su segmento al aceptar la
+  /// cotización. Ver ClienteFinal.PorcentajeMargenPersonalizado en el backend.
+  Future<void> _porcentajeMargen(ClienteFinalDto cliente) async {
+    final controller = TextEditingController(
+      text: cliente.porcentajeMargenPersonalizado == null ? '' : _formatearPorcentaje(cliente.porcentajeMargenPersonalizado!),
+    );
+    bool guardando = false;
+    String? error;
+
+    final actualizado = await showDialog<ClienteFinalDto>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: Text('Utilidad propia — ${cliente.razonSocial}'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (error != null) ErrorBanner(mensaje: error!),
+                const Text(
+                  'Porcentaje que se suma al costo del proveedor (sin IVA) para ESTE cliente. Si lo capturas, '
+                  'gana sobre el porcentaje de su segmento; déjalo vacío para usar el de su segmento. '
+                  'Sí cambia lo que se le cobra.',
+                ),
+                const SizedBox(height: 16),
+                TextFormField(
+                  controller: controller,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(labelText: 'Utilidad sobre costo (opcional)', suffixText: '%'),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: guardando ? null : () => Navigator.of(dialogContext).pop(),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: guardando
+                  ? null
+                  : () async {
+                      final texto = controller.text.trim();
+                      double? porcentaje;
+                      if (texto.isNotEmpty) {
+                        porcentaje = double.tryParse(texto);
+                        if (porcentaje == null || porcentaje < 0 || porcentaje > 500) {
+                          setDialogState(() => error = 'Debe ser un número entre 0 y 500.');
+                          return;
+                        }
+                      }
+                      setDialogState(() {
+                        guardando = true;
+                        error = null;
+                      });
+                      try {
+                        final resultado = await ref
+                            .read(clientesServiceProvider)
+                            .establecerPorcentajeMargen(cliente.id, porcentaje: porcentaje);
+                        if (dialogContext.mounted) Navigator.of(dialogContext).pop(resultado);
+                      } on ApiException catch (e) {
+                        setDialogState(() {
+                          guardando = false;
+                          error = e.mensaje;
+                        });
+                      }
+                    },
+              child: guardando
+                  ? const SizedBox(height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Text('Guardar'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    controller.dispose();
+    if (actualizado != null) widget.onClienteActualizado(actualizado);
+  }
+
+  static String _formatearPorcentaje(double valor) =>
+      valor == valor.roundToDouble() ? valor.toStringAsFixed(0) : valor.toString();
 
   Widget? _saldoWidget(BuildContext context, ClienteFinalDto cliente) {
     if (cliente.tipoPago == TipoPagoCliente.credito && cliente.saldoActual != null) {

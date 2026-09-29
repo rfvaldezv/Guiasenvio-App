@@ -337,6 +337,8 @@ class _ComisionesPageState extends ConsumerState<ComisionesPage> with SingleTick
                         '${_formatoFecha.format(comision.periodoInicio)} – ${_formatoFecha.format(comision.periodoFin)}',
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
+                      if (comision.origen != OrigenComision.ventaPropia)
+                        Text(comision.origen.etiqueta, style: Theme.of(context).textTheme.bodySmall),
                     ],
                   ),
                 ),

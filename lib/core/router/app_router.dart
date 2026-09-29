@@ -4,6 +4,9 @@ import 'package:go_router/go_router.dart';
 
 import '../../features/admin/comisiones_page.dart';
 import '../../features/admin/conciliacion_bancaria_page.dart';
+import '../../features/admin/costeo_page.dart';
+import '../../features/admin/guias_masivas_page.dart';
+import '../../features/admin/historico_guias_page.dart';
 import '../../features/admin/conciliaciones_page.dart';
 import '../../features/admin/empresa_page.dart';
 import '../../features/admin/facturas_page.dart';
@@ -203,6 +206,12 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/admin/segmentos-comerciales', builder: (context, state) => const SegmentosComercialesPage()),
           GoRoute(path: '/admin/proveedores', builder: (context, state) => const ProveedoresPage()),
           GoRoute(path: '/admin/tarifarios', builder: (context, state) => const TarifariosPage()),
+          GoRoute(path: '/admin/guias-masivas', builder: (context, state) => const GuiasMasivasPage()),
+          GoRoute(path: '/admin/historico-guias', builder: (context, state) => const HistoricoGuiasPage()),
+          GoRoute(
+            path: '/admin/costeo',
+            builder: (context, state) => CosteoPage(cuentaIdInicial: state.uri.queryParameters['cuentaId']),
+          ),
           GoRoute(path: '/admin/comisiones', builder: (context, state) => const ComisionesPage()),
           GoRoute(path: '/admin/facturas', builder: (context, state) => const FacturasPage()),
           GoRoute(path: '/admin/conciliaciones', builder: (context, state) => const ConciliacionesPage()),

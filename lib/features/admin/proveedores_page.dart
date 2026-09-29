@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/network/api_exception.dart';
 import '../../core/widgets/error_banner.dart';
@@ -104,6 +105,62 @@ class _ProveedoresPageState extends ConsumerState<ProveedoresPage> {
       await ref
           .read(proveedoresServiceProvider)
           .establecerSoportaRecoleccion(proveedor.id, !proveedor.soportaRecoleccion);
+      await _cargar();
+    } on ApiException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.mensaje)));
+    } finally {
+      if (mounted) setState(() => _procesando.remove(proveedor.id));
+    }
+  }
+
+  /// Ver Proveedor.FactorVolumetrico en el backend: divisor del peso
+  /// volumétrico (largo × ancho × alto / factor). Solo afecta cotizaciones
+  /// nuevas.
+  Future<void> _editarFactorVolumetrico(ProveedorDto proveedor) async {
+    final controller = TextEditingController(text: proveedor.factorVolumetrico.toString());
+    final formKey = GlobalKey<FormState>();
+    final factor = await showDialog<int>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Factor volumétrico — ${proveedor.nombre}'),
+        content: Form(
+          key: formKey,
+          child: TextFormField(
+            controller: controller,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(
+              labelText: 'Factor',
+              helperText: 'Peso volumétrico = largo × ancho × alto (cm) / factor. Estándar nacional: 5000.',
+              helperMaxLines: 2,
+            ),
+            validator: (v) {
+              final n = int.tryParse((v ?? '').trim());
+              if (n == null) return 'Captura un número entero.';
+              if (n < 1000 || n > 10000) return 'Debe estar entre 1000 y 10000.';
+              return null;
+            },
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(dialogContext).pop(), child: const Text('Cancelar')),
+          FilledButton(
+            onPressed: () {
+              if (formKey.currentState!.validate()) {
+                Navigator.of(dialogContext).pop(int.parse(controller.text.trim()));
+              }
+            },
+            child: const Text('Guardar'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (factor == null || factor == proveedor.factorVolumetrico) return;
+
+    setState(() => _procesando.add(proveedor.id));
+    try {
+      await ref.read(proveedoresServiceProvider).establecerFactorVolumetrico(proveedor.id, factor);
       await _cargar();
     } on ApiException catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.mensaje)));
@@ -251,6 +308,18 @@ class _ProveedoresPageState extends ConsumerState<ProveedoresPage> {
               title: const Text('Solicitar recolección a domicilio'),
               subtitle: const Text('Muestra la opción al vendedor al generar una guía con este proveedor.'),
             ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              leading: const Icon(Icons.view_in_ar_outlined),
+              title: Text('Factor volumétrico: ${proveedor.factorVolumetrico}'),
+              subtitle: const Text('Se cobra el mayor entre peso real y (largo × ancho × alto) / factor.'),
+              trailing: IconButton(
+                tooltip: 'Cambiar factor',
+                icon: const Icon(Icons.edit_outlined, size: 18),
+                onPressed: procesando ? null : () => _editarFactorVolumetrico(proveedor),
+              ),
+            ),
             Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
@@ -293,52 +362,126 @@ class _ProveedoresPageState extends ConsumerState<ProveedoresPage> {
     );
   }
 
+  /// Ver Cuenta.ModoCosteo en el backend — de dónde sale el costo al cotizar.
+  Future<void> _cambiarModoCosteo(ProveedorDto proveedor, CuentaDto cuenta, ModoCosteo modo) async {
+    if (modo == cuenta.modoCosteo) return;
+    setState(() => _procesando.add(cuenta.id));
+    try {
+      await ref.read(proveedoresServiceProvider).establecerModoCosteo(proveedor.id, cuenta.id, modo);
+      await _cargar();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${cuenta.alias}: ${modo.etiqueta}.')));
+      }
+    } on ApiException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.mensaje)));
+    } finally {
+      if (mounted) setState(() => _procesando.remove(cuenta.id));
+    }
+  }
+
+  /// Renglón de una cuenta: nombre + acciones arriba, y abajo los chips de
+  /// estado en un Wrap para que en celular se acomoden en varias líneas en
+  /// vez de aplastar el nombre (antes todo iba en una sola Row).
   Widget _filaCuenta(BuildContext context, ProveedorDto proveedor, CuentaDto cuenta) {
     final procesando = _procesando.contains(cuenta.id);
+    final tema = Theme.of(context);
+    final esMatriz = cuenta.modoCosteo != ModoCosteo.api;
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Row(
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.fromLTRB(12, 8, 4, 10),
+      decoration: BoxDecoration(
+        border: Border.all(color: tema.dividerColor),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(cuenta.alias, style: Theme.of(context).textTheme.bodyMedium),
-                Text(cuenta.numeroCuenta, style: Theme.of(context).textTheme.bodySmall),
-              ],
-            ),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(cuenta.alias, style: tema.textTheme.titleSmall, overflow: TextOverflow.ellipsis),
+                    Text('No. ${cuenta.numeroCuenta}', style: tema.textTheme.bodySmall, overflow: TextOverflow.ellipsis),
+                  ],
+                ),
+              ),
+              IconButton(
+                onPressed: procesando ? null : () => _editarCuenta(proveedor, cuenta),
+                icon: const Icon(Icons.edit_outlined, size: 20),
+                tooltip: 'Editar cuenta',
+                visualDensity: VisualDensity.compact,
+              ),
+              IconButton(
+                onPressed: procesando ? null : () => _actualizarCredencialesCuenta(proveedor, cuenta),
+                icon: const Icon(Icons.key_outlined, size: 20),
+                tooltip: cuenta.tieneCredenciales ? 'Reemplazar credenciales' : 'Configurar credenciales',
+                visualDensity: VisualDensity.compact,
+              ),
+              IconButton(
+                onPressed: procesando ? null : () => _cambiarEstadoCuenta(proveedor, cuenta),
+                icon: procesando
+                    ? const SizedBox(height: 16, width: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                    : Icon(cuenta.activa ? Icons.block_outlined : Icons.check_circle_outline, size: 20),
+                tooltip: cuenta.activa ? 'Desactivar cuenta' : 'Reactivar cuenta',
+                visualDensity: VisualDensity.compact,
+              ),
+            ],
           ),
-          Chip(
-            label: Text(cuenta.activa ? 'Activa' : 'Inactiva'),
-            backgroundColor: (cuenta.activa ? Colors.green : Theme.of(context).colorScheme.error).withValues(alpha: 0.15),
-            labelStyle: TextStyle(color: cuenta.activa ? Colors.green : Theme.of(context).colorScheme.error),
-            visualDensity: VisualDensity.compact,
-          ),
-          const SizedBox(width: 4),
-          Chip(
-            label: Text(cuenta.tieneCredenciales ? 'Credenciales configuradas' : 'Credenciales pendientes'),
-            backgroundColor:
-                (cuenta.tieneCredenciales ? Colors.green : Colors.orange).withValues(alpha: 0.15),
-            labelStyle: TextStyle(color: cuenta.tieneCredenciales ? Colors.green : Colors.orange),
-            visualDensity: VisualDensity.compact,
-          ),
-          IconButton(
-            onPressed: procesando ? null : () => _editarCuenta(proveedor, cuenta),
-            icon: const Icon(Icons.edit_outlined, size: 18),
-            tooltip: 'Editar cuenta',
-          ),
-          IconButton(
-            onPressed: procesando ? null : () => _actualizarCredencialesCuenta(proveedor, cuenta),
-            icon: const Icon(Icons.key_outlined, size: 18),
-            tooltip: cuenta.tieneCredenciales ? 'Reemplazar credenciales' : 'Configurar credenciales',
-          ),
-          IconButton(
-            onPressed: procesando ? null : () => _cambiarEstadoCuenta(proveedor, cuenta),
-            icon: procesando
-                ? const SizedBox(height: 16, width: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                : Icon(cuenta.activa ? Icons.block_outlined : Icons.check_circle_outline, size: 18),
-            tooltip: cuenta.activa ? 'Desactivar cuenta' : 'Reactivar cuenta',
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              // Modo de costeo: se toca para cambiarlo (menú con descripción).
+              PopupMenuButton<ModoCosteo>(
+                enabled: !procesando,
+                tooltip: 'Cambiar modo de costeo',
+                initialValue: cuenta.modoCosteo,
+                onSelected: (modo) => _cambiarModoCosteo(proveedor, cuenta, modo),
+                itemBuilder: (_) => [
+                  for (final modo in ModoCosteo.values)
+                    PopupMenuItem(
+                      value: modo,
+                      child: ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(modo.etiqueta),
+                        subtitle: Text(modo.descripcion),
+                      ),
+                    ),
+                ],
+                child: Chip(
+                  avatar: Icon(esMatriz ? Icons.grid_on_outlined : Icons.cloud_outlined, size: 16),
+                  label: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [Text(cuenta.modoCosteo.etiqueta), const Icon(Icons.arrow_drop_down, size: 18)],
+                  ),
+                  backgroundColor: esMatriz ? tema.colorScheme.primary.withValues(alpha: 0.10) : null,
+                  visualDensity: VisualDensity.compact,
+                ),
+              ),
+              Chip(
+                label: Text(cuenta.activa ? 'Activa' : 'Inactiva'),
+                backgroundColor: (cuenta.activa ? Colors.green : tema.colorScheme.error).withValues(alpha: 0.15),
+                labelStyle: TextStyle(color: cuenta.activa ? Colors.green : tema.colorScheme.error),
+                visualDensity: VisualDensity.compact,
+              ),
+              Chip(
+                label: Text(cuenta.tieneCredenciales ? 'Credenciales OK' : 'Credenciales pendientes'),
+                backgroundColor: (cuenta.tieneCredenciales ? Colors.green : Colors.orange).withValues(alpha: 0.15),
+                labelStyle: TextStyle(color: cuenta.tieneCredenciales ? Colors.green : Colors.orange),
+                visualDensity: VisualDensity.compact,
+              ),
+              ActionChip(
+                avatar: const Icon(Icons.table_chart_outlined, size: 16),
+                label: const Text('Matriz de costos'),
+                onPressed: () => context.push('/admin/costeo?cuentaId=${cuenta.id}'),
+                visualDensity: VisualDensity.compact,
+              ),
+            ],
           ),
         ],
       ),

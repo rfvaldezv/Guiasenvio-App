@@ -311,6 +311,30 @@ class UsuariosService {
     }
   }
 
+  /// Fija (o quita, con null) el markup que este Vendedor aplica al revender
+  /// a los vendedores que registre debajo de sí — ver
+  /// Usuario.PorcentajeMarkupPropio en el backend. Exclusivo de
+  /// Administrador (ver UsuariosController.EstablecerMarkupPropio).
+  Future<void> establecerMarkupPropio(String usuarioId, double? porcentaje) async {
+    try {
+      await _dio.post<void>('/usuarios/$usuarioId/markup-propio', data: {'porcentaje': porcentaje});
+    } on DioException catch (e) {
+      throw mapearErrorDio(e);
+    }
+  }
+
+  /// Fija (o quita, con null) la comisión que este Vendedor cobra sobre las
+  /// ventas de toda su red hacia abajo — ver
+  /// Usuario.PorcentajeComisionSobreEquipo en el backend. Exclusivo de
+  /// Administrador (ver UsuariosController.EstablecerComisionSobreEquipo).
+  Future<void> establecerComisionSobreEquipo(String usuarioId, double? porcentaje) async {
+    try {
+      await _dio.post<void>('/usuarios/$usuarioId/comision-sobre-equipo', data: {'porcentaje': porcentaje});
+    } on DioException catch (e) {
+      throw mapearErrorDio(e);
+    }
+  }
+
   /// Fija (o quita, con null) el segmento que se precaptura al abrir "Nuevo
   /// cliente" en el Cotizador para este vendedor — solo válido para un
   /// usuario con rol Vendedor (ver UsuariosController.EstablecerSegmentoPorDefecto
@@ -456,6 +480,35 @@ class UsuariosService {
   Future<UsuarioDto> rechazarReferido(String usuarioId) async {
     try {
       final respuesta = await _dio.post<Map<String, dynamic>>('/usuarios/$usuarioId/rechazar-referido');
+      return UsuarioDto.fromJson(respuesta.data!);
+    } on DioException catch (e) {
+      throw mapearErrorDio(e);
+    }
+  }
+
+  /// Fija, corrige o quita (con [referidoPorVendedorId] null) quién
+  /// recomendó a un vendedor y, por separado, si esa recomendación paga
+  /// bono — [tipoBonoReferido]/[montoBonoReferido] son independientes de
+  /// [referidoPorVendedorId]: puede haber referidor sin bono, pero nunca
+  /// bono sin referidor. A diferencia de como nació esto (solo capturable
+  /// al alta), ahora también se puede corregir después — cualquier bono
+  /// nuevo o modificado vuelve a quedar pendiente de aprobación (ver
+  /// UsuariosController.EstablecerReferido).
+  Future<UsuarioDto> establecerReferido(
+    String usuarioId, {
+    required String? referidoPorVendedorId,
+    TipoBonoReferido? tipoBonoReferido,
+    double? montoBonoReferido,
+  }) async {
+    try {
+      final respuesta = await _dio.put<Map<String, dynamic>>(
+        '/usuarios/$usuarioId/referido',
+        data: {
+          'referidoPorVendedorId': referidoPorVendedorId,
+          'tipoBonoReferido': tipoBonoReferido?.toJson(),
+          'montoBonoReferido': montoBonoReferido,
+        },
+      );
       return UsuarioDto.fromJson(respuesta.data!);
     } on DioException catch (e) {
       throw mapearErrorDio(e);

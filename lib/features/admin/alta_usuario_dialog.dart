@@ -52,6 +52,7 @@ class _AltaUsuarioDialogState extends ConsumerState<AltaUsuarioDialog> {
   bool _puedeRegistrarUsuarios = false;
   final Set<PermisoAdministrativo> _permisosAdministrativos = {};
   String? _referidoPorVendedorId;
+  bool _pagaBono = false;
   TipoBonoReferido _tipoBonoReferido = TipoBonoReferido.unico;
   final _montoBonoReferidoController = TextEditingController();
   bool _passwordVisible = false;
@@ -91,8 +92,9 @@ class _AltaUsuarioDialogState extends ConsumerState<AltaUsuarioDialog> {
           esCorporativo: _rol == RolUsuario.vendedor && _esCorporativo,
           puedeRegistrarUsuarios: _rol == RolUsuario.vendedor && _puedeRegistrarUsuarios,
           referidoPorVendedorId: _rol == RolUsuario.vendedor ? _referidoPorVendedorId : null,
-          tipoBonoReferido: (_rol == RolUsuario.vendedor && _referidoPorVendedorId != null) ? _tipoBonoReferido : null,
-          montoBonoReferido: (_rol == RolUsuario.vendedor && _referidoPorVendedorId != null)
+          tipoBonoReferido:
+              (_rol == RolUsuario.vendedor && _referidoPorVendedorId != null && _pagaBono) ? _tipoBonoReferido : null,
+          montoBonoReferido: (_rol == RolUsuario.vendedor && _referidoPorVendedorId != null && _pagaBono)
               ? double.tryParse(_montoBonoReferidoController.text.trim())
               : null,
         ),
@@ -198,41 +200,55 @@ class _AltaUsuarioDialogState extends ConsumerState<AltaUsuarioDialog> {
                       for (final v in widget.vendedores)
                         DropdownMenuItem<String?>(value: v.id, child: Text(v.nombre)),
                     ],
-                    onChanged: (valor) => setState(() => _referidoPorVendedorId = valor),
+                    onChanged: (valor) => setState(() {
+                      _referidoPorVendedorId = valor;
+                      if (valor == null) _pagaBono = false;
+                    }),
                   ),
                   if (_referidoPorVendedorId != null) ...[
                     const SizedBox(height: 12),
                     Text(
-                      'La recomendación queda pendiente de aprobación — solo cuando un Administrador la '
-                      'apruebe empieza a generar bono para quien lo recomendó.',
+                      'Si se le paga bono, la recomendación queda pendiente de aprobación — solo cuando un '
+                      'Administrador la apruebe empieza a generar bono para quien lo recomendó. Si no se le paga '
+                      'bono, solo queda registrado quién lo recomendó, sin nada que aprobar.',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
-                    const SizedBox(height: 8),
-                    DropdownButtonFormField<TipoBonoReferido>(
-                      initialValue: _tipoBonoReferido,
-                      decoration: const InputDecoration(labelText: 'Esquema del bono'),
-                      items: TipoBonoReferido.values.map((t) => DropdownMenuItem(value: t, child: Text(t.etiqueta))).toList(),
-                      onChanged: (valor) => setState(() => _tipoBonoReferido = valor ?? _tipoBonoReferido),
+                    CheckboxListTile(
+                      value: _pagaBono,
+                      onChanged: (valor) => setState(() => _pagaBono = valor ?? false),
+                      controlAffinity: ListTileControlAffinity.leading,
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      title: const Text('¿Se le paga bono por esta recomendación?'),
                     ),
-                    const SizedBox(height: 12),
-                    TextFormField(
-                      controller: _montoBonoReferidoController,
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      decoration: InputDecoration(
-                        labelText: _tipoBonoReferido == TipoBonoReferido.porcentaje
-                            ? 'Porcentaje del bono (%)'
-                            : 'Monto del bono (\$)',
+                    if (_pagaBono) ...[
+                      const SizedBox(height: 8),
+                      DropdownButtonFormField<TipoBonoReferido>(
+                        initialValue: _tipoBonoReferido,
+                        decoration: const InputDecoration(labelText: 'Esquema del bono'),
+                        items: TipoBonoReferido.values.map((t) => DropdownMenuItem(value: t, child: Text(t.etiqueta))).toList(),
+                        onChanged: (valor) => setState(() => _tipoBonoReferido = valor ?? _tipoBonoReferido),
                       ),
-                      validator: (v) {
-                        if (_referidoPorVendedorId == null) return null;
-                        final monto = double.tryParse((v ?? '').trim());
-                        if (monto == null || monto <= 0) return 'Requerido, mayor a 0.';
-                        if (_tipoBonoReferido == TipoBonoReferido.porcentaje && monto > 100) {
-                          return 'No puede ser mayor a 100%.';
-                        }
-                        return null;
-                      },
-                    ),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: _montoBonoReferidoController,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        decoration: InputDecoration(
+                          labelText: _tipoBonoReferido == TipoBonoReferido.porcentaje
+                              ? 'Porcentaje del bono (%)'
+                              : 'Monto del bono (\$)',
+                        ),
+                        validator: (v) {
+                          if (_referidoPorVendedorId == null || !_pagaBono) return null;
+                          final monto = double.tryParse((v ?? '').trim());
+                          if (monto == null || monto <= 0) return 'Requerido, mayor a 0.';
+                          if (_tipoBonoReferido == TipoBonoReferido.porcentaje && monto > 100) {
+                            return 'No puede ser mayor a 100%.';
+                          }
+                          return null;
+                        },
+                      ),
+                    ],
                   ],
                   const SizedBox(height: 8),
                 ],

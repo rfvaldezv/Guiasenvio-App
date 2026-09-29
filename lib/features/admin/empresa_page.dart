@@ -41,6 +41,8 @@ class _EmpresaPageState extends ConsumerState<EmpresaPage> {
   bool _guardando = false;
   String? _mensajeError;
   bool _tieneCsdConfigurado = false;
+  bool _empresaExiste = false;
+  double _tasaIva = 0.16;
 
   @override
   void initState() {
@@ -81,6 +83,8 @@ class _EmpresaPageState extends ConsumerState<EmpresaPage> {
     _rfcCtrl.text = empresa.rfc;
     _regimenFiscalCtrl.text = empresa.regimenFiscal;
     _tieneCsdConfigurado = empresa.tieneCsdConfigurado;
+    _empresaExiste = true;
+    _tasaIva = empresa.tasaIva;
   }
 
   Future<void> _cargar() async {
@@ -124,7 +128,11 @@ class _EmpresaPageState extends ConsumerState<EmpresaPage> {
             ),
           );
       if (mounted) {
-        setState(() => _tieneCsdConfigurado = empresa.tieneCsdConfigurado);
+        setState(() {
+          _tieneCsdConfigurado = empresa.tieneCsdConfigurado;
+          _empresaExiste = true;
+          _tasaIva = empresa.tasaIva;
+        });
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Datos de la empresa guardados.')),
         );
@@ -134,6 +142,100 @@ class _EmpresaPageState extends ConsumerState<EmpresaPage> {
     } finally {
       if (mounted) setState(() => _guardando = false);
     }
+  }
+
+  static String _porcentaje(double fraccion) {
+    final pct = fraccion * 100;
+    return pct == pct.roundToDouble() ? pct.toStringAsFixed(0) : pct.toStringAsFixed(2);
+  }
+
+  /// Cambia la tasa de IVA vigente — ver Empresa.TasaIva en el backend.
+  Future<void> _cambiarTasaIva() async {
+    final controller = TextEditingController(text: _porcentaje(_tasaIva));
+    final formKey = GlobalKey<FormState>();
+    final nuevoPct = await showDialog<double>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Tasa de IVA'),
+        content: Form(
+          key: formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'Aplica a facturas y cotizaciones nuevas. Las facturas ya generadas conservan la tasa con la que se crearon.',
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: controller,
+                autofocus: true,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(labelText: 'IVA', suffixText: '%'),
+                validator: (v) {
+                  final n = double.tryParse((v ?? '').trim());
+                  if (n == null || n < 0 || n > 50) return 'Captura un porcentaje entre 0 y 50.';
+                  return null;
+                },
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(dialogContext).pop(), child: const Text('Cancelar')),
+          FilledButton(
+            onPressed: () {
+              if (formKey.currentState!.validate()) {
+                Navigator.of(dialogContext).pop(double.parse(controller.text.trim()));
+              }
+            },
+            child: const Text('Guardar'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (nuevoPct == null) return;
+
+    try {
+      final empresa = await ref.read(empresaServiceProvider).actualizarTasaIva(nuevoPct / 100);
+      if (mounted) {
+        setState(() => _tasaIva = empresa.tasaIva);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('IVA actualizado a ${_porcentaje(empresa.tasaIva)}%.')),
+        );
+      }
+    } on ApiException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.mensaje)));
+    }
+  }
+
+  Widget _seccionIva(BuildContext context) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('IVA vigente: ${_porcentaje(_tasaIva)}%', style: Theme.of(context).textTheme.titleMedium),
+                  const SizedBox(height: 4),
+                  Text(
+                    _empresaExiste
+                        ? 'Se usa en facturas nuevas, en el timbrado del CFDI y para quitar el IVA de las listas de costos que lo traen incluido.'
+                        : 'Guarda primero los datos de la empresa para poder cambiarlo.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+            OutlinedButton(onPressed: _empresaExiste ? _cambiarTasaIva : null, child: const Text('Cambiar')),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _abrirDialogoCsd() async {
@@ -290,6 +392,8 @@ class _EmpresaPageState extends ConsumerState<EmpresaPage> {
               ]),
               const SizedBox(height: 16),
               _seccionCsd(context),
+              const SizedBox(height: 16),
+              _seccionIva(context),
               const SizedBox(height: 24),
               FilledButton(
                 onPressed: _guardando ? null : _guardar,

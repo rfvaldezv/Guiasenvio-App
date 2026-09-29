@@ -182,6 +182,9 @@ class GuiasService {
     // Soporte) — ver GuiaDto.tieneSolicitudCancelacionPendiente. true = solo
     // esas; se omite (null) para no filtrar, igual que el resto de filtros.
     bool? soloConSolicitudCancelacionPendiente,
+    // Por dónde entró la guía (Cotizador, Masiva, Histórico, API, WhatsApp);
+    // null = todas.
+    CanalGuia? canal,
   }) async {
     try {
       final respuesta = await _dio.get<List<dynamic>>(
@@ -196,6 +199,7 @@ class GuiasService {
           if (proveedorId != null) 'proveedorId': proveedorId,
           if (soloConSolicitudCancelacionPendiente != null)
             'soloConSolicitudCancelacionPendiente': soloConSolicitudCancelacionPendiente,
+          if (canal != null) 'canal': canal.toJson(),
         },
       );
       return (respuesta.data ?? []).map((e) => GuiaDto.fromJson(e as Map<String, dynamic>)).toList();

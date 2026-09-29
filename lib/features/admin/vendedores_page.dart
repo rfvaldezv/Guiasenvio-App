@@ -212,7 +212,7 @@ class _VendedoresPageState extends ConsumerState<VendedoresPage> {
   Future<void> _editar(UsuarioDto vendedor) async {
     final actualizado = await showDialog<UsuarioDto>(
       context: context,
-      builder: (_) => EditarUsuarioDialog(usuario: vendedor),
+      builder: (_) => EditarUsuarioDialog(usuario: vendedor, vendedores: _vendedores),
     );
     if (actualizado == null) return;
     if (mounted) {

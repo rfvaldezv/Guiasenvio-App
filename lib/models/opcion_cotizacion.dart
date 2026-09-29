@@ -15,6 +15,8 @@ class OpcionCotizacionDto {
     this.soportaRecoleccion = false,
     this.servicio,
     this.tiempoEntrega,
+    this.pesoFacturableKg,
+    this.pesoVolumetricoKg,
   });
 
   final String proveedorId;
@@ -56,6 +58,15 @@ class OpcionCotizacionDto {
   /// Null cuando el proveedor no lo expone.
   final String? tiempoEntrega;
 
+  /// Peso por el que se cobra esta opción: el mayor entre el peso real y el
+  /// volumétrico (largo × ancho × alto / factor del proveedor, 5000 por
+  /// default), redondeado hacia arriba al kilo — ver PesoFacturable en el
+  /// backend.
+  final double? pesoFacturableKg;
+
+  /// Peso volumétrico sin redondear, con el factor de este proveedor.
+  final double? pesoVolumetricoKg;
+
   factory OpcionCotizacionDto.fromJson(Map<String, dynamic> json) => OpcionCotizacionDto(
         proveedorId: json['proveedorId'] as String,
         proveedorNombre: json['proveedorNombre'] as String,
@@ -68,5 +79,7 @@ class OpcionCotizacionDto {
         soportaRecoleccion: json['soportaRecoleccion'] as bool? ?? false,
         servicio: json['servicio'] as String?,
         tiempoEntrega: json['tiempoEntrega'] as String?,
+        pesoFacturableKg: (json['pesoFacturableKg'] as num?)?.toDouble(),
+        pesoVolumetricoKg: (json['pesoVolumetricoKg'] as num?)?.toDouble(),
       );
 }

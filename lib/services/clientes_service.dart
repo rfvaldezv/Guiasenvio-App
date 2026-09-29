@@ -228,6 +228,38 @@ class ClientesService {
     }
   }
 
+  /// Fija (o quita, con [porcentaje] null) el porcentaje de reventa de este
+  /// cliente — ver ActualizarPorcentajeReventaCommand en el backend.
+  /// Puramente informativo: no afecta el Tarifario/Segmento de este cliente
+  /// ni lo que se le factura, solo lo que su propia app usa para sugerirle
+  /// un precio de reventa y su utilidad (ver
+  /// ClienteFinalDto.calcularPrecioReventa/calcularUtilidadReventa).
+  /// % de utilidad propio del cliente (null lo quita) — Administrador. Ver
+  /// ClienteFinal.PorcentajeMargenPersonalizado en el backend.
+  Future<ClienteFinalDto> establecerPorcentajeMargen(String clienteFinalId, {required double? porcentaje}) async {
+    try {
+      final respuesta = await _dio.put<Map<String, dynamic>>(
+        '/clientes/$clienteFinalId/porcentaje-margen',
+        data: {'porcentaje': porcentaje},
+      );
+      return ClienteFinalDto.fromJson(respuesta.data!);
+    } on DioException catch (e) {
+      throw mapearErrorDio(e);
+    }
+  }
+
+  Future<ClienteFinalDto> actualizarPorcentajeReventa(String clienteFinalId, {required double? porcentaje}) async {
+    try {
+      final respuesta = await _dio.put<Map<String, dynamic>>(
+        '/clientes/$clienteFinalId/porcentaje-reventa',
+        data: {'porcentaje': porcentaje},
+      );
+      return ClienteFinalDto.fromJson(respuesta.data!);
+    } on DioException catch (e) {
+      throw mapearErrorDio(e);
+    }
+  }
+
   /// Quita la tarjeta guardada — el cliente siempre puede volver a
   /// registrar una nueva después (ver README, requisito confirmado).
   Future<void> eliminarMetodoPago(String clienteFinalId) async {

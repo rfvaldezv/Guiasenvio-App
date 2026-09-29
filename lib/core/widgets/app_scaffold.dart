@@ -95,6 +95,12 @@ const _enlacesAdmin = [
   _EnlaceNav('/clientes', 'Clientes', Icons.people_outline),
   _EnlaceNav('/admin/proveedores', 'Proveedores', Icons.local_shipping),
   _EnlaceNav('/admin/tarifarios', 'Tarifarios', Icons.price_change_outlined),
+  // Matrices de costos por cuenta, zonas y recargos por paquetería (ver
+  // Cuenta.ModoCosteo en el backend).
+  _EnlaceNav('/admin/costeo', 'Matrices de costos', Icons.grid_on_outlined),
+  _EnlaceNav('/admin/guias-masivas', 'Guías masivas', Icons.upload_file_outlined),
+  // Guías generadas fuera de la app (ver HistoricoGuiasPage).
+  _EnlaceNav('/admin/historico-guias', 'Importar histórico', Icons.history_edu_outlined),
   _EnlaceNav('/admin/comisiones', 'Comisiones', Icons.percent),
   _EnlaceNav('/admin/facturas', 'Facturación', Icons.receipt_long_outlined),
   _EnlaceNav('/admin/conciliaciones', 'Auditoría Proveedor', Icons.fact_check_outlined),

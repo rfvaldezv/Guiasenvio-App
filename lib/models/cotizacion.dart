@@ -45,7 +45,12 @@ class CotizacionDto {
     required this.fechaCreacion,
     this.paqueteriaSeleccionada,
     this.servicioSeleccionado,
+    this.precioSugerido,
   });
+
+  /// Solo si el vendedor capturó el precio a mano al aceptar: el precio que
+  /// sugería el sistema (precioCotizado queda con el capturado, siempre >=).
+  final double? precioSugerido;
 
   final String id;
   final String? clienteFinalId;
@@ -105,5 +110,6 @@ class CotizacionDto {
             : DateTime.parse(json['fechaCreacion'] as String),
         paqueteriaSeleccionada: json['paqueteriaSeleccionada'] as String?,
         servicioSeleccionado: json['servicioSeleccionado'] as String?,
+        precioSugerido: (json['precioSugerido'] as num?)?.toDouble(),
       );
 }

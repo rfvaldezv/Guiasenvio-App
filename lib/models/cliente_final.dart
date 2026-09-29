@@ -140,6 +140,8 @@ class ClienteFinalDto {
     this.saldoActual,
     this.saldoDisponiblePrepago,
     this.cuentaExclusivaId,
+    this.porcentajeReventa,
+    this.porcentajeMargenPersonalizado,
   });
 
   final String id;
@@ -202,6 +204,36 @@ class ClienteFinalDto {
   /// Ver ClienteFinal.CuentaExclusivaId en el backend.
   final String? cuentaExclusivaId;
 
+  /// Porcentaje (0-100) que este cliente le suma, por su cuenta, al precio
+  /// que se le cobra para revender el servicio a sus propios clientes — caso
+  /// de uso: un cliente que además es su propio pequeño revendedor. Null
+  /// (el caso normal) para quien no revende nada. Puramente informativo: no
+  /// cambia en nada lo que se le cobra/factura — ver
+  /// ClienteFinal.PorcentajeReventa en el backend, y
+  /// [calcularPrecioReventa]/[calcularUtilidadReventa] para sugerirle a este
+  /// cliente cuánto le conviene cobrar.
+  final double? porcentajeReventa;
+
+  /// % de utilidad propio de este cliente sobre el costo del proveedor (sin
+  /// IVA) — gana sobre el de su segmento al aceptar la cotización. Null = usa
+  /// el de su segmento. Ver ClienteFinal.PorcentajeMargenPersonalizado en el
+  /// backend. A diferencia de [porcentajeReventa], SÍ cambia lo que se le cobra.
+  final double? porcentajeMargenPersonalizado;
+
+  /// Precio sugerido al que este cliente podría revender, a partir de lo que
+  /// ya se le cobra ([precioCliente]) — espejo de
+  /// ClienteFinal.CalcularPrecioReventa en el backend. Null si no tiene
+  /// [porcentajeReventa] configurado.
+  double? calcularPrecioReventa(double precioCliente) =>
+      porcentajeReventa == null ? null : precioCliente * (1 + porcentajeReventa! / 100);
+
+  /// Utilidad que se quedaría este cliente si revende al precio sugerido de
+  /// [calcularPrecioReventa] — espejo de ClienteFinal.CalcularUtilidadReventa.
+  double? calcularUtilidadReventa(double precioCliente) {
+    final precioReventa = calcularPrecioReventa(precioCliente);
+    return precioReventa == null ? null : precioReventa - precioCliente;
+  }
+
   factory ClienteFinalDto.fromJson(Map<String, dynamic> json) => ClienteFinalDto(
         id: json['id'] as String,
         razonSocial: json['razonSocial'] as String,
@@ -225,6 +257,8 @@ class ClienteFinalDto {
         saldoActual: (json['saldoActual'] as num?)?.toDouble(),
         saldoDisponiblePrepago: (json['saldoDisponiblePrepago'] as num?)?.toDouble(),
         cuentaExclusivaId: json['cuentaExclusivaId'] as String?,
+        porcentajeReventa: (json['porcentajeReventa'] as num?)?.toDouble(),
+        porcentajeMargenPersonalizado: (json['porcentajeMargenPersonalizado'] as num?)?.toDouble(),
       );
 }
 

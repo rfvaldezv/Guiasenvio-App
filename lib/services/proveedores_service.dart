@@ -159,6 +159,29 @@ class ProveedoresService {
     }
   }
 
+  /// Ver Cuenta.ModoCosteo en el backend. Pasar a matriz exige que la cuenta
+  /// ya tenga una matriz de costos vigente (el backend lo valida).
+  Future<CuentaDto> establecerModoCosteo(String proveedorId, String cuentaId, ModoCosteo modo) async {
+    try {
+      final respuesta = await _dio.put<Map<String, dynamic>>(
+        '/proveedores/$proveedorId/cuentas/$cuentaId/modo-costeo',
+        data: {'modo': modo.toJson()},
+      );
+      return CuentaDto.fromJson(respuesta.data!);
+    } on DioException catch (e) {
+      throw mapearErrorDio(e);
+    }
+  }
+
+  /// Ver Proveedor.FactorVolumetrico en el backend (1000–10000; 5000 estándar).
+  Future<void> establecerFactorVolumetrico(String id, int factor) async {
+    try {
+      await _dio.post<void>('/proveedores/$id/factor-volumetrico', data: {'factor': factor});
+    } on DioException catch (e) {
+      throw mapearErrorDio(e);
+    }
+  }
+
   Future<CuentaDto> actualizarCuenta(String proveedorId, String cuentaId, ActualizarCuentaRequest request) async {
     try {
       final respuesta = await _dio.put<Map<String, dynamic>>(

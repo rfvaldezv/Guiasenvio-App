@@ -208,6 +208,8 @@ class UsuarioDto {
     this.montoBonoReferido,
     this.estadoReferido,
     this.segmentoPorDefecto,
+    this.porcentajeMarkupPropio,
+    this.porcentajeComisionSobreEquipo,
   });
 
   final String id;
@@ -280,6 +282,21 @@ class UsuarioDto {
   /// ese catálogo, no contra un enum fijo.
   final Segmento? segmentoPorDefecto;
 
+  /// Porcentaje (0-100) de markup que este Vendedor aplica al revender a los
+  /// vendedores que registre debajo de sí — ver Usuario.PorcentajeMarkupPropio
+  /// en el backend. OJO: nunca afecta el precio que este mismo Vendedor ve o
+  /// cobra, solo el de sus subordinados. Null si no revende con margen a su
+  /// equipo. Solo tiene sentido cuando [rol] es Vendedor.
+  final double? porcentajeMarkupPropio;
+
+  /// Porcentaje (0-100) de comisión que este Vendedor cobra sobre TODO lo
+  /// que venda su red hacia abajo (directos o no), calculada sobre el precio
+  /// al que ESTE Vendedor vende — ver Usuario.PorcentajeComisionSobreEquipo
+  /// en el backend. No requiere aprobación (a diferencia del bono por
+  /// recomendación). Null si no cobra comisión de equipo. Solo tiene sentido
+  /// cuando [rol] es Vendedor.
+  final double? porcentajeComisionSobreEquipo;
+
   factory UsuarioDto.fromJson(Map<String, dynamic> json) => UsuarioDto(
         id: json['id'] as String,
         nombre: json['nombre'] as String,
@@ -309,5 +326,7 @@ class UsuarioDto {
             ? null
             : estadoReferidoFromJson(json['estadoReferido'] as String),
         segmentoPorDefecto: json['segmentoPorDefecto'] as String?,
+        porcentajeMarkupPropio: (json['porcentajeMarkupPropio'] as num?)?.toDouble(),
+        porcentajeComisionSobreEquipo: (json['porcentajeComisionSobreEquipo'] as num?)?.toDouble(),
       );
 }

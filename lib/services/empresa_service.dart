@@ -88,6 +88,16 @@ class EmpresaService {
     }
   }
 
+  /// [tasaIva] como fracción (0.16 = 16%). Ver Empresa.TasaIva en el backend.
+  Future<EmpresaDto> actualizarTasaIva(double tasaIva) async {
+    try {
+      final respuesta = await _dio.put<Map<String, dynamic>>('/empresa/tasa-iva', data: {'tasaIva': tasaIva});
+      return EmpresaDto.fromJson(respuesta.data!);
+    } on DioException catch (e) {
+      throw mapearErrorDio(e);
+    }
+  }
+
   Future<EmpresaDto> actualizarPasswordCsd(ActualizarPasswordCsdRequest request) async {
     try {
       final respuesta = await _dio.put<Map<String, dynamic>>('/empresa/csd/password', data: request.toJson());

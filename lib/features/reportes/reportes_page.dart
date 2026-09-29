@@ -740,6 +740,7 @@ class _GuiasReporteTabState extends ConsumerState<_GuiasReporteTab> {
   String? _proveedorId;
   String? _clienteFinalId;
   EstadoGuia? _estado;
+  CanalGuia? _canal;
 
   bool _buscando = false;
   bool _yaBusco = false;
@@ -800,14 +801,23 @@ class _GuiasReporteTabState extends ConsumerState<_GuiasReporteTab> {
       _yaBusco = true;
     });
     try {
+      final texto = _textoController.text.trim();
+      // Buscando un número de guía / CP puntual no tiene sentido acotar por
+      // fechas: la guía puede ser de hace meses (p. ej. un histórico
+      // importado) y el rango default de 30 días la escondería.
+      final porTexto = texto.isNotEmpty;
       final resultados = await ref.read(guiasServiceProvider).buscar(
-            texto: _textoController.text.trim(),
+            texto: texto,
             vendedorId: _vendedorId,
             estado: _estado,
-            desde: _desde,
-            hasta: _hasta,
+            // Días completos en hora LOCAL, mandados en UTC (con 'Z'): las guías
+            // se guardan en UTC y, sin convertir, después de las 6 pm (hora de
+            // México) las guías de "hoy" ya caían al día siguiente y no salían.
+            desde: porTexto ? null : DateTime(_desde.year, _desde.month, _desde.day).toUtc(),
+            hasta: porTexto ? null : DateTime(_hasta.year, _hasta.month, _hasta.day, 23, 59, 59).toUtc(),
             clienteFinalId: _clienteFinalId,
             proveedorId: _proveedorId,
+            canal: _canal,
           );
       if (mounted) setState(() => _resultados = resultados);
     } on ApiException catch (e) {
@@ -829,7 +839,13 @@ class _GuiasReporteTabState extends ConsumerState<_GuiasReporteTab> {
         if (_mensajeError != null) ...[ErrorBanner(mensaje: _mensajeError!), const SizedBox(height: 12)],
         TextFormField(
           controller: _textoController,
-          decoration: const InputDecoration(labelText: 'Folio / origen / destino (opcional)'),
+          decoration: const InputDecoration(
+            labelText: 'Número de guía / CP origen / CP destino (opcional)',
+            helperText: 'Con número de guía o CP se busca en todas las fechas',
+            prefixIcon: Icon(Icons.search),
+          ),
+          textInputAction: TextInputAction.search,
+          onFieldSubmitted: (_) => _buscando ? null : _buscar(),
         ),
         const SizedBox(height: 12),
         Row(
@@ -896,6 +912,19 @@ class _GuiasReporteTabState extends ConsumerState<_GuiasReporteTab> {
           ],
           onChanged: (valor) => setState(() => _estado = valor),
         ),
+        const SizedBox(height: 12),
+        DropdownButtonFormField<CanalGuia?>(
+          initialValue: _canal,
+          decoration: const InputDecoration(
+            labelText: 'Origen del registro (opcional)',
+            helperText: 'Por dónde se generó: cotizador, masiva, histórico importado, API o WhatsApp',
+          ),
+          items: [
+            const DropdownMenuItem<CanalGuia?>(value: null, child: Text('Todas')),
+            for (final c in CanalGuia.values) DropdownMenuItem<CanalGuia?>(value: c, child: Text(c.etiqueta)),
+          ],
+          onChanged: (valor) => setState(() => _canal = valor),
+        ),
         const SizedBox(height: 16),
         FilledButton.icon(
           onPressed: _buscando ? null : _buscar,
@@ -936,7 +965,21 @@ class _GuiasReporteTabState extends ConsumerState<_GuiasReporteTab> {
     );
   }
 
+  static IconData _iconoCanal(CanalGuia c) => switch (c) {
+        CanalGuia.cotizador => Icons.calculate_outlined,
+        CanalGuia.masiva => Icons.table_view_outlined,
+        CanalGuia.historico => Icons.history,
+        CanalGuia.api => Icons.api,
+        CanalGuia.whatsApp => Icons.chat_outlined,
+      };
+
   Widget _tarjetaGuia(BuildContext context, GuiaDto g) {
+    final estiloChico = Theme.of(context).textTheme.bodySmall;
+    final paqueteria = [
+      widget.nombreProveedor(g.proveedorId),
+      if (g.paqueteriaReal != null) g.paqueteriaReal!,
+      if (g.servicioReal != null) g.servicioReal!,
+    ].join(' · ');
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
       child: Padding(
@@ -946,21 +989,61 @@ class _GuiasReporteTabState extends ConsumerState<_GuiasReporteTab> {
           children: [
             Row(
               children: [
+                const Icon(Icons.local_shipping_outlined, size: 18),
+                const SizedBox(width: 6),
                 Expanded(
-                  child: Text(g.numeroGuia ?? '(sin número)', style: Theme.of(context).textTheme.titleSmall),
+                  child: SelectableText(
+                    g.numeroGuia ?? '(sin número de guía)',
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold),
+                  ),
                 ),
                 Chip(label: Text(g.estado.etiqueta), visualDensity: VisualDensity.compact),
               ],
             ),
-            Text(
-              '${g.origen} → ${g.destino} · ${widget.nombreProveedor(g.proveedorId)} · ${widget.nombreVendedor(g.vendedorId)}',
+            // Cliente — lo primero que se busca al revisar una guía.
+            Row(
+              children: [
+                const Icon(Icons.business_outlined, size: 16),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Text(
+                    g.clienteNombre ?? '(cliente sin nombre)',
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
             ),
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                Chip(
+                  avatar: Icon(_iconoCanal(g.canal), size: 16),
+                  label: Text(g.canal.etiqueta),
+                  visualDensity: VisualDensity.compact,
+                ),
+                Chip(label: Text(g.tipoPago.etiqueta), visualDensity: VisualDensity.compact),
+                if (g.precioSugerido != null)
+                  const Chip(label: Text('Precio manual'), visualDensity: VisualDensity.compact),
+                if (g.facturada) const Chip(label: Text('Facturada'), visualDensity: VisualDensity.compact),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text('CP ${g.origen} → ${g.destino} · ${g.pesoKg.toStringAsFixed(g.pesoKg % 1 == 0 ? 0 : 2)} kg'),
+            Text('$paqueteria · Vendedor: ${g.vendedorNombre ?? widget.nombreVendedor(g.vendedorId)}', style: estiloChico),
             Text(
-              'Costo ${_formatoMoneda.format(g.costo)} · Venta ${_formatoMoneda.format(g.precioVenta)} · '
+              'Costo ${_formatoMoneda.format(g.costo)} · Venta ${_formatoMoneda.format(g.precioVenta)}'
+              '${g.precioSugerido != null ? ' (sugerido ${_formatoMoneda.format(g.precioSugerido)})' : ''} · '
               'Margen ${_formatoMoneda.format(g.margen)}',
-              style: Theme.of(context).textTheme.bodySmall,
+              style: estiloChico,
             ),
-            Text(_formatoFecha.format(g.fechaGeneracion), style: Theme.of(context).textTheme.bodySmall),
+            Text(
+              'Generada ${_formatoFecha.format(g.fechaGeneracion.toLocal())}'
+              '${g.fechaEntregaReal != null ? ' · Entregada ${_formatoFecha.format(g.fechaEntregaReal!.toLocal())}' : ''}',
+              style: estiloChico,
+            ),
           ],
         ),
       ),

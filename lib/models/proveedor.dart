@@ -18,6 +18,37 @@ extension TipoIntegracionProveedorJson on TipoIntegracionProveedor {
       };
 }
 
+/// De dónde sale el costo al cotizar con una cuenta — ver Cuenta.ModoCosteo
+/// en el backend.
+enum ModoCosteo { api, matriz, matrizConVerificacion }
+
+ModoCosteo modoCosteoFromJson(String? valor) => switch (valor) {
+      'Matriz' => ModoCosteo.matriz,
+      'MatrizConVerificacion' => ModoCosteo.matrizConVerificacion,
+      _ => ModoCosteo.api,
+    };
+
+extension ModoCosteoJson on ModoCosteo {
+  String toJson() => switch (this) {
+        ModoCosteo.api => 'Api',
+        ModoCosteo.matriz => 'Matriz',
+        ModoCosteo.matrizConVerificacion => 'MatrizConVerificacion',
+      };
+
+  String get etiqueta => switch (this) {
+        ModoCosteo.api => 'Costo por API',
+        ModoCosteo.matriz => 'Costo por matriz',
+        ModoCosteo.matrizConVerificacion => 'Matriz + verificación API',
+      };
+
+  String get descripcion => switch (this) {
+        ModoCosteo.api => 'El proveedor regresa el costo en cada cotización.',
+        ModoCosteo.matriz => 'El costo sale de la matriz vigente; no se consulta al proveedor para cotizar.',
+        ModoCosteo.matrizConVerificacion =>
+          'Cotiza con la matriz y además consulta al proveedor para avisar si su costo ya no coincide.',
+      };
+}
+
 class CuentaDto {
   const CuentaDto({
     required this.id,
@@ -25,6 +56,7 @@ class CuentaDto {
     required this.numeroCuenta,
     required this.activa,
     required this.tieneCredenciales,
+    this.modoCosteo = ModoCosteo.api,
   });
 
   final String id;
@@ -37,12 +69,15 @@ class CuentaDto {
   /// GuiasEnvio.Application).
   final bool tieneCredenciales;
 
+  final ModoCosteo modoCosteo;
+
   factory CuentaDto.fromJson(Map<String, dynamic> json) => CuentaDto(
         id: json['id'] as String,
         alias: json['alias'] as String,
         numeroCuenta: json['numeroCuenta'] as String,
         activa: json['activa'] as bool,
         tieneCredenciales: json['tieneCredenciales'] as bool,
+        modoCosteo: modoCosteoFromJson(json['modoCosteo'] as String?),
       );
 }
 
@@ -55,6 +90,7 @@ class ProveedorDto {
     required this.activo,
     required this.cuentas,
     this.soportaRecoleccion = false,
+    this.factorVolumetrico = 5000,
   });
 
   final String id;
@@ -69,6 +105,10 @@ class ProveedorDto {
   /// backend) — el Administrador la prende a mano desde este panel.
   final bool soportaRecoleccion;
 
+  /// Divisor del peso volumétrico (largo × ancho × alto / factor = kg) —
+  /// ver Proveedor.FactorVolumetrico en el backend. 5000 por default.
+  final int factorVolumetrico;
+
   factory ProveedorDto.fromJson(Map<String, dynamic> json) => ProveedorDto(
         id: json['id'] as String,
         nombre: json['nombre'] as String,
@@ -79,5 +119,6 @@ class ProveedorDto {
             .map((e) => CuentaDto.fromJson(e as Map<String, dynamic>))
             .toList(),
         soportaRecoleccion: json['soportaRecoleccion'] as bool? ?? false,
+        factorVolumetrico: (json['factorVolumetrico'] as num?)?.toInt() ?? 5000,
       );
 }

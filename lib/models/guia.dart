@@ -29,6 +29,37 @@ extension EstadoGuiaJson on EstadoGuia {
       };
 }
 
+/// Por dónde entró la guía a la plataforma — ver CanalGuia en el backend.
+/// En la UI se muestra como "Origen del registro" (no confundir con
+/// [GuiaDto.origen], que es el CP de origen del envío).
+enum CanalGuia { cotizador, masiva, historico, api, whatsApp }
+
+CanalGuia canalGuiaFromJson(String? valor) => switch (valor) {
+      'Masiva' => CanalGuia.masiva,
+      'Historico' => CanalGuia.historico,
+      'Api' => CanalGuia.api,
+      'WhatsApp' => CanalGuia.whatsApp,
+      _ => CanalGuia.cotizador,
+    };
+
+extension CanalGuiaJson on CanalGuia {
+  String toJson() => switch (this) {
+        CanalGuia.cotizador => 'Cotizador',
+        CanalGuia.masiva => 'Masiva',
+        CanalGuia.historico => 'Historico',
+        CanalGuia.api => 'Api',
+        CanalGuia.whatsApp => 'WhatsApp',
+      };
+
+  String get etiqueta => switch (this) {
+        CanalGuia.cotizador => 'Cotizador',
+        CanalGuia.masiva => 'Masiva',
+        CanalGuia.historico => 'Histórico',
+        CanalGuia.api => 'API',
+        CanalGuia.whatsApp => 'WhatsApp',
+      };
+}
+
 class RastreoEventoDto {
   const RastreoEventoDto({
     required this.id,
@@ -83,6 +114,8 @@ class GuiaDto {
     this.clienteNombre,
     this.vendedorNombre,
     this.tieneSolicitudCancelacionPendiente = false,
+    this.precioSugerido,
+    this.canal = CanalGuia.cotizador,
   });
 
   final String id;
@@ -149,6 +182,13 @@ class GuiaDto {
   /// cancelar.
   final bool tieneSolicitudCancelacionPendiente;
 
+  /// Precio que sugería el sistema cuando el vendedor capturó [precioVenta]
+  /// a mano (siempre menor o igual). Null = se cobró el sugerido.
+  final double? precioSugerido;
+
+  /// Por dónde entró la guía (Cotizador, Masiva, Histórico, API, WhatsApp).
+  final CanalGuia canal;
+
   factory GuiaDto.fromJson(Map<String, dynamic> json) => GuiaDto(
         id: json['id'] as String,
         cotizacionId: json['cotizacionId'] as String?,
@@ -183,6 +223,8 @@ class GuiaDto {
         clienteNombre: json['clienteNombre'] as String?,
         vendedorNombre: json['vendedorNombre'] as String?,
         tieneSolicitudCancelacionPendiente: json['tieneSolicitudCancelacionPendiente'] as bool? ?? false,
+        precioSugerido: (json['precioSugerido'] as num?)?.toDouble(),
+        canal: canalGuiaFromJson(json['canal'] as String?),
       );
 }
 

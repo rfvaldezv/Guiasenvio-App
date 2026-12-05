@@ -14,7 +14,6 @@ import '../../features/admin/llaves_api_page.dart';
 import '../../features/admin/pagos_page.dart';
 import '../../features/admin/proveedores_page.dart';
 import '../../features/admin/segmentos_comerciales_page.dart';
-import '../../features/admin/tarifarios_page.dart';
 import '../../features/admin/usuarios_page.dart';
 import '../../features/admin/vendedores_page.dart';
 import '../../features/admin_delegado/cobranza_page.dart';
@@ -33,11 +32,18 @@ import '../../features/equipo/mi_equipo_page.dart';
 import '../../features/guias/mis_guias_page.dart';
 import '../../features/perfil/perfil_page.dart';
 import '../../features/reportes/reportes_page.dart';
+import '../../features/sla/sla_page.dart';
 import '../../features/soporte/soporte_guias_page.dart';
+import '../../features/soporte/soporte_tickets_page.dart';
+import '../../features/tickets/detalle_ticket_page.dart';
+import '../../features/tickets/mis_tickets_page.dart';
+import '../../features/tickets/nuevo_ticket_page.dart';
+import '../../features/vendedor/mis_facturas_page.dart';
 import '../../models/usuario.dart';
 import '../auth/auth_controller.dart';
 import '../auth/sesion_usuario.dart';
 import '../widgets/app_scaffold.dart';
+import '../../models/guia.dart';
 
 /// Notifica a go_router cuando cambia el estado de autenticación, para que
 /// vuelva a evaluar `redirect` sin depender de un rebuild manual de la UI.
@@ -50,8 +56,7 @@ class _NotificadorSesion extends ChangeNotifier {
 /// Ruta de aterrizaje de un Usuario Administrativo: el primer módulo (en
 /// este orden) para el que tenga cachucha — ver PermisoAdministrativo. Si
 /// todavía no tiene ninguna (recién dado de alta, antes de que un
-/// Administrador le asigne algo), cae a "Mi perfil": no tiene ningún módulo
-/// que mostrar, pero sí puede cambiar su propia contraseña.
+/// Administrador le asigne algo), cae a "Mi perfil".
 String _rutaAdministrativo(SesionUsuario sesion) {
   if (sesion.tienePermiso(PermisoAdministrativo.proveedoresGasto)) return '/admin-delegado/proveedores-gasto';
   if (sesion.tienePermiso(PermisoAdministrativo.ingresos)) return '/admin-delegado/ingresos';
@@ -71,12 +76,6 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       final authState = ref.read(authControllerProvider);
       final enSplash = state.matchedLocation == '/splash';
 
-      // Solo mientras se resuelve la sesión guardada al arrancar la app (una
-      // sola vez) nos quedamos en /splash — ninguna pantalla protegida puede
-      // construirse sin un usuario actual resuelto. Un `isLoading` posterior
-      // (por ejemplo, mientras `iniciarSesion` procesa el login) NO debe
-      // sacar al usuario de /login a medio intento; ese loading ya lo
-      // maneja la propia LoginPage con su spinner.
       if (!authController.sesionInicialCargada) {
         return enSplash ? null : '/splash';
       }
@@ -89,19 +88,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       }
 
       if (vaALogin || enSplash) {
-        // Soporte no tiene Cotizador propio (no es un vendedor) — entra
-        // directo a su panel. Administrativo tampoco es un vendedor —
-        // entra directo al primer módulo delegado que tenga.
         if (sesion.esSoporte) return '/soporte/guias';
         if (sesion.esAdministrativo) return _rutaAdministrativo(sesion);
         return '/cotizador';
       }
 
-      // Administrativo: sin Cotizador/guías/equipo propios (no es un
-      // vendedor) ni acceso a la sección /admin (esa sigue siendo exclusiva
-      // de Administrador — la gestión de usuarios/roles/configuración nunca
-      // se delega). Se confina a sus rutas /admin-delegado/*, más "Mi
-      // perfil" para su propia contraseña — mismo criterio que Soporte.
       final esRutaAdminDelegado = state.matchedLocation.startsWith('/admin-delegado');
       if (sesion.esAdministrativo && !esRutaAdminDelegado && state.matchedLocation != '/perfil') {
         return _rutaAdministrativo(sesion);
@@ -109,10 +100,6 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       if (esRutaAdminDelegado && !sesion.esAdministrativo && !sesion.esAdministrador) {
         return '/cotizador';
       }
-      // Dentro de /admin-delegado, cada módulo exige su propia cachucha
-      // (o ser Administrador, que las tiene todas) — un Administrativo con
-      // solo Ingresos que teclea /admin-delegado/cobranza a mano rebota a
-      // su propio módulo, igual que /admin con cualquier otro rol.
       if (esRutaAdminDelegado && !sesion.esAdministrador) {
         final permisoDeLaRuta = switch (state.matchedLocation) {
           '/admin-delegado/proveedores-gasto' => PermisoAdministrativo.proveedoresGasto,
@@ -125,56 +112,86 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         }
       }
 
+      // Guías masivas (2026-10-02): permitido a Admin (siempre) y a
+      // Vendedor/Agente con el permiso PuedeGuiasMasivas.
+      final esRutaGuiasMasivas = state.matchedLocation == '/admin/guias-masivas';
+      final puedeGuiasMasivas = sesion.esAdministrador ||
+          ((sesion.rol == RolUsuario.vendedor || sesion.esAgente) && sesion.puedeGuiasMasivas);
+
+      // Reportes (2026-10-02): permitido a Admin (siempre) y a Vendedor/
+      // Agente/Mostrador (ven su scope piramidal).
+      final esRutaReportes = state.matchedLocation == '/admin/reportes';
+      final puedeVerReportes = sesion.esAdministrador ||
+          sesion.rol == RolUsuario.vendedor ||
+          sesion.esAgente ||
+          sesion.esMostrador;
+
       final esRutaAdmin = state.matchedLocation.startsWith('/admin') && !esRutaAdminDelegado;
       if (esRutaAdmin && !sesion.esAdministrador) {
-        return '/cotizador';
+        if (!(esRutaGuiasMasivas && puedeGuiasMasivas) && !(esRutaReportes && puedeVerReportes)) {
+          return '/cotizador';
+        }
       }
 
-      // El panel de Soporte lo puede usar tanto Soporte como Administrador
-      // (ver AppScaffold) — cualquier otro rol que teclee la URL a mano
-      // rebota al Cotizador, igual que con /admin.
       final esRutaSoporte = state.matchedLocation.startsWith('/soporte');
       if (esRutaSoporte && !(sesion.esAdministrador || sesion.esSoporte)) {
         return '/cotizador';
       }
 
-      // Cancelaciones (bandeja de solicitudes + historial de guías/facturas
-      // canceladas, ver CancelacionesPage) — mismo criterio de acceso que
-      // Soporte: Administrador o Soporte, cualquier otro rebota al Cotizador.
       final esRutaCancelaciones = state.matchedLocation.startsWith('/cancelaciones');
-      if (esRutaCancelaciones && !(sesion.esAdministrador || sesion.esSoporte)) {
+      final puedeVerCancelaciones = sesion.esAdministrador ||
+          sesion.esSoporte ||
+          sesion.rol == RolUsuario.vendedor ||
+          sesion.esAgente ||
+          sesion.esMostrador;
+      if (esRutaCancelaciones && !puedeVerCancelaciones) {
         return '/cotizador';
       }
 
-      // La cuenta Invitado es compartida por cualquiera que entre así (ver
-      // ObtenerOCrearUsuarioInvitadoCommand en el backend): "Mis
-      // cotizaciones"/"Mis guías" mezclarían el historial de distintos
-      // invitados anónimos, así que solo puede ver el Cotizador — el Drawer
-      // ya no le muestra esos enlaces, pero esto cubre también una URL
-      // tecleada a mano o un enlace directo.
+      // "Mis facturas" es exclusiva de los roles vendedores reales.
+      final esRutaMisFacturas = state.matchedLocation == '/mis-facturas';
+      final puedeVerMisFacturas = sesion.rol == RolUsuario.vendedor ||
+          sesion.esAgente ||
+          sesion.esMostrador;
+      if (esRutaMisFacturas && !puedeVerMisFacturas) {
+        return '/cotizador';
+      }
+
+      // SLA (2026-10-03): accesible a Admin/Administrativo/Soporte (ven todo)
+      // y a Vendedor/Agente/Mostrador (ven su scope piramidal).
+      final esRutaSla = state.matchedLocation == '/sla';
+      final puedeVerSla = sesion.esAdministrador ||
+          sesion.esAdministrativo ||
+          sesion.esSoporte ||
+          sesion.rol == RolUsuario.vendedor ||
+          sesion.esAgente ||
+          sesion.esMostrador;
+      if (esRutaSla && !puedeVerSla) {
+        return '/cotizador';
+      }
+
+      final esRutaTickets = state.matchedLocation.startsWith('/tickets');
+      if (esRutaTickets && sesion.esInvitado) {
+        return '/cotizador';
+      }
+
       if (sesion.esInvitado && state.matchedLocation != '/cotizador') {
         return '/cotizador';
       }
 
-      // Soporte no es un vendedor: no tiene Cotizador/Mis cotizaciones/Mis
-      // guías propias — se confina a su panel, igual que Invitado al suyo.
-      // "Mi perfil" es la única excepción: como cualquier otro rol real
-      // (a diferencia de Invitado, cuenta compartida sin dueño), Soporte
-      // también necesita poder cambiar su propia contraseña/datos.
-      if (sesion.esSoporte && !esRutaSoporte && !esRutaCancelaciones && state.matchedLocation != '/perfil') {
+      if (sesion.esSoporte &&
+          !esRutaSoporte &&
+          !esRutaCancelaciones &&
+          !esRutaSla &&
+          !esRutaTickets &&
+          state.matchedLocation != '/perfil') {
         return '/soporte/guias';
       }
 
-      // "Mi equipo" (dar de alta usuarios ligados a uno mismo) es exclusivo
-      // de Vendedor — ni Mostrador (no tiene grupo propio) ni Administrador
-      // (usa Registrar directo, con rol y agrupador libres) lo necesitan.
       if (state.matchedLocation == '/equipo' && sesion.rol != RolUsuario.vendedor) {
         return '/cotizador';
       }
 
-      // Cada rol tiene su propio dashboard — ver DashboardsController: el de
-      // Vendedor ya incluye a su equipo completo, así que no necesita el de
-      // Administrador ni el de Agente/Mostrador, y viceversa.
       if (state.matchedLocation == '/vendedor/dashboard' && sesion.rol != RolUsuario.vendedor) {
         return '/cotizador';
       }
@@ -193,19 +210,35 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/cotizador', builder: (context, state) => const CotizadorPage()),
           GoRoute(path: '/cotizaciones', builder: (context, state) => const MisCotizacionesPage()),
           GoRoute(path: '/guias', builder: (context, state) => const MisGuiasPage()),
+          GoRoute(path: '/mis-facturas', builder: (context, state) => const MisFacturasPage()),
+          GoRoute(path: '/sla', builder: (context, state) => const SlaPage()),
           GoRoute(path: '/soporte/guias', builder: (context, state) => const SoporteGuiasPage()),
+          GoRoute(path: '/soporte/tickets', builder: (context, state) => const SoporteTicketsPage()),
           GoRoute(path: '/cancelaciones', builder: (context, state) => const CancelacionesPage()),
           GoRoute(path: '/equipo', builder: (context, state) => const MiEquipoPage()),
           GoRoute(path: '/clientes', builder: (context, state) => const ClientesPage()),
           GoRoute(path: '/perfil', builder: (context, state) => const PerfilPage()),
+          // ─── Tickets ─────────────────────────────────────────────
+          GoRoute(path: '/tickets', builder: (context, state) => const MisTicketsPage()),
+          GoRoute(
+            path: '/tickets/nuevo',
+            builder: (context, state) => NuevoTicketPage(
+              guiaInicial: state.extra as GuiaDto?,
+            ),
+          ),
+          GoRoute(
+            path: '/tickets/:id',
+            builder: (context, state) => DetalleTicketPage(ticketId: state.pathParameters['id']!),
+          ),
+          // ─── Dashboards ──────────────────────────────────────────
           GoRoute(path: '/vendedor/dashboard', builder: (context, state) => const VendedorDashboardPage()),
           GoRoute(path: '/mi-dashboard', builder: (context, state) => const MiDashboardPage()),
           GoRoute(path: '/admin/dashboard', builder: (context, state) => const AdminDashboardPage()),
+          // ─── Admin ───────────────────────────────────────────────
           GoRoute(path: '/admin/usuarios', builder: (context, state) => const UsuariosPage()),
           GoRoute(path: '/admin/vendedores', builder: (context, state) => const VendedoresPage()),
           GoRoute(path: '/admin/segmentos-comerciales', builder: (context, state) => const SegmentosComercialesPage()),
           GoRoute(path: '/admin/proveedores', builder: (context, state) => const ProveedoresPage()),
-          GoRoute(path: '/admin/tarifarios', builder: (context, state) => const TarifariosPage()),
           GoRoute(path: '/admin/guias-masivas', builder: (context, state) => const GuiasMasivasPage()),
           GoRoute(path: '/admin/historico-guias', builder: (context, state) => const HistoricoGuiasPage()),
           GoRoute(
@@ -220,10 +253,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/admin/llaves-api', builder: (context, state) => const LlavesApiPage()),
           GoRoute(path: '/admin/empresa', builder: (context, state) => const EmpresaPage()),
           GoRoute(path: '/admin/reportes', builder: (context, state) => const ReportesPage()),
-          // Módulos delegables a un Usuario Administrativo (ver
-          // PermisoAdministrativo) — Administrador también los usa, con
-          // acceso a los tres sin importar la cachucha (ver el redirect de
-          // arriba).
+          // Módulos delegables a un Usuario Administrativo.
           GoRoute(path: '/admin-delegado/proveedores-gasto', builder: (context, state) => const ProveedoresGastoPage()),
           GoRoute(path: '/admin-delegado/ingresos', builder: (context, state) => const IngresosPage()),
           GoRoute(path: '/admin-delegado/cobranza', builder: (context, state) => const CobranzaPage()),

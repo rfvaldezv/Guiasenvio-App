@@ -30,3 +30,7 @@ obj/
 
 # Respaldo local de los cambios que escribe Claude (ver verificar_cambios_claude.ps1)
 _claude_cambios/
+
+# Archivos temporales y dumps
+*.bak
+dump_*.txt

@@ -1,11 +1,20 @@
 /// Matrices de costos por cuenta, zonas y recargos por paquetería — ver
 /// CosteoController / CosteoMatrizService en el backend.
+///
+/// REGLA 2026-10-06: TODOS los montos (matrices, sobreprecios, recargos,
+/// costos) se manejan CON IVA incluido en toda la plataforma. Ya no existe
+/// el toggle "con IVA / sin IVA".
 library;
 
 double _d(dynamic v) => (v as num?)?.toDouble() ?? 0;
 
 class MatrizCostoRenglonDto {
-  const MatrizCostoRenglonDto({required this.pesoDesdeKg, required this.pesoHastaKg, this.zona, required this.costo});
+  const MatrizCostoRenglonDto({
+    required this.pesoDesdeKg,
+    required this.pesoHastaKg,
+    this.zona,
+    required this.costo,
+  });
 
   final double pesoDesdeKg;
   final double pesoHastaKg;
@@ -31,9 +40,9 @@ class MatrizCostoDto {
     required this.vigenteDesde,
     required this.activa,
     required this.usaZonas,
-    required this.incluyeIva,
     required this.porcentajeCombustible,
     this.costoKgAdicional,
+    this.sobreprecioZonaExtendida,
     required this.totalRenglones,
     required this.esLaVigente,
     required this.fechaCreacion,
@@ -49,9 +58,13 @@ class MatrizCostoDto {
   final DateTime vigenteDesde;
   final bool activa;
   final bool usaZonas;
-  final bool incluyeIva;
   final double porcentajeCombustible;
   final double? costoKgAdicional;
+
+  /// NUEVO 2026-10-06: monto fijo CON IVA que se suma al costo cuando el CP
+  /// destino es zona extendida. Null = no configurado.
+  final double? sobreprecioZonaExtendida;
+
   final int totalRenglones;
 
   /// La que aplica hoy al cotizar con esta cuenta.
@@ -69,9 +82,9 @@ class MatrizCostoDto {
         vigenteDesde: DateTime.parse(json['vigenteDesde'] as String),
         activa: json['activa'] as bool,
         usaZonas: json['usaZonas'] as bool,
-        incluyeIva: json['incluyeIva'] as bool,
         porcentajeCombustible: _d(json['porcentajeCombustible']),
         costoKgAdicional: (json['costoKgAdicional'] as num?)?.toDouble(),
+        sobreprecioZonaExtendida: (json['sobreprecioZonaExtendida'] as num?)?.toDouble(),
         totalRenglones: json['totalRenglones'] as int? ?? 0,
         esLaVigente: json['esLaVigente'] as bool? ?? false,
         fechaCreacion: DateTime.parse(json['fechaCreacion'] as String),
@@ -82,7 +95,11 @@ class MatrizCostoDto {
 }
 
 class ResumenZonasDto {
-  const ResumenZonasDto({required this.paqueteria, required this.totalRenglones, required this.porZona});
+  const ResumenZonasDto({
+    required this.paqueteria,
+    required this.totalRenglones,
+    required this.porZona,
+  });
 
   final String paqueteria;
   final int totalRenglones;
@@ -100,7 +117,12 @@ class ResumenZonasDto {
 }
 
 class RecargoCodigoPostalDto {
-  const RecargoCodigoPostalDto({required this.cpDesde, required this.cpHasta, required this.tipo, required this.monto});
+  const RecargoCodigoPostalDto({
+    required this.cpDesde,
+    required this.cpHasta,
+    required this.tipo,
+    required this.monto,
+  });
 
   final int cpDesde;
   final int cpHasta;
@@ -116,6 +138,9 @@ class RecargoCodigoPostalDto {
 }
 
 /// Desglose del costo calculado con la matriz (simulador).
+///
+/// REGLA 2026-10-06: todos los montos CON IVA. `costoTotal` es el valor
+/// final que se usa para aplicar margen; ya no hay "costo sin IVA" separado.
 class ResultadoCosteoMatrizDto {
   const ResultadoCosteoMatrizDto({
     required this.exitoso,
@@ -130,9 +155,7 @@ class ResultadoCosteoMatrizDto {
     required this.cargoCombustible,
     required this.recargos,
     this.detalleRecargos,
-    required this.costoTotalMatriz,
-    required this.incluyeIva,
-    required this.costoSinIva,
+    required this.costoTotal,
   });
 
   final bool exitoso;
@@ -147,9 +170,9 @@ class ResultadoCosteoMatrizDto {
   final double cargoCombustible;
   final double recargos;
   final String? detalleRecargos;
-  final double costoTotalMatriz;
-  final bool incluyeIva;
-  final double costoSinIva;
+
+  /// NUEVO 2026-10-06: costo final CON IVA. Base para aplicar margen.
+  final double costoTotal;
 
   factory ResultadoCosteoMatrizDto.fromJson(Map<String, dynamic> json) => ResultadoCosteoMatrizDto(
         exitoso: json['exitoso'] as bool,
@@ -164,8 +187,7 @@ class ResultadoCosteoMatrizDto {
         cargoCombustible: _d(json['cargoCombustible']),
         recargos: _d(json['recargos']),
         detalleRecargos: json['detalleRecargos'] as String?,
-        costoTotalMatriz: _d(json['costoTotalMatriz']),
-        incluyeIva: json['incluyeIva'] as bool? ?? false,
-        costoSinIva: _d(json['costoSinIva']),
+        // Compatibilidad: acepta tanto costoTotalMatriz (viejo) como costoTotal (nuevo)
+        costoTotal: _d(json['costoTotal'] ?? json['costoTotalMatriz'] ?? json['costoSinIva']),
       );
 }

@@ -104,6 +104,11 @@ dependencies:
   file_picker: ^8.1.2
   shared_preferences: ^2.5.5
 
+  # Abrir la URL pública de rastreo de la paquetería real (Estafeta, DHL,
+  # FedEx, UPS, iMile, PaqueteExpress, ampm...) desde el navegador del
+  # dispositivo — ver UrlRastreoBuilder en el backend.
+  url_launcher: ^6.2.5
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

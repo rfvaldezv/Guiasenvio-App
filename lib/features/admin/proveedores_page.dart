@@ -5,7 +5,9 @@ import 'package:go_router/go_router.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/widgets/error_banner.dart';
 import '../../models/proveedor.dart';
+import '../../models/servicio_paqueteria.dart';
 import '../../services/proveedores_service.dart';
+import '../../services/servicios_paqueteria_service.dart';
 import 'actualizar_credenciales_cuenta_dialog.dart';
 import 'alta_cuenta_dialog.dart';
 import 'alta_proveedor_dialog.dart';
@@ -17,6 +19,12 @@ import 'editar_proveedor_dialog.dart';
 /// Esta es la base para poder cotizar y generar guías — un tarifario
 /// siempre pertenece a un proveedor, y una guía siempre se genera contra
 /// una cuenta puntual.
+///
+/// Servicios de paquetería (2026-10-05): cada proveedor puede tener N
+/// servicios (Manuable: 8; FedEx: 1). Se administran desde aquí con:
+///  - "Sincronizar servicios": consulta el adapter del proveedor y hace upsert
+///    en el catálogo. Útil cuando el broker agrega/quita paqueterías.
+///  - Toggle por servicio: prende/apaga cada uno individualmente.
 class ProveedoresPage extends ConsumerStatefulWidget {
   const ProveedoresPage({super.key});
 
@@ -30,6 +38,13 @@ class _ProveedoresPageState extends ConsumerState<ProveedoresPage> {
   String? _mensajeError;
   List<ProveedorDto> _proveedores = [];
   final Set<String> _procesando = {};
+
+  /// Servicios por proveedor (2026-10-05) — se cargan cuando el usuario
+  /// expande el ExpansionTile de "Servicios" de un proveedor puntual.
+  final Map<String, List<ServicioPaqueteriaDto>> _serviciosPorProveedor = {};
+  final Set<String> _cargandoServicios = {};
+  final Set<String> _sincronizando = {};
+  final Set<String> _cambiandoServicio = {};
 
   @override
   void initState() {
@@ -223,6 +238,88 @@ class _ProveedoresPageState extends ConsumerState<ProveedoresPage> {
     }
   }
 
+  // ─────────────────────────────────────────────────────────────
+  //  Servicios de paquetería (2026-10-05)
+  // ─────────────────────────────────────────────────────────────
+
+  /// Carga los servicios de un proveedor (si no están cacheados).
+  Future<void> _cargarServicios(String proveedorId) async {
+    setState(() => _cargandoServicios.add(proveedorId));
+    try {
+      final servicios = await ref.read(serviciosPaqueteriaServiceProvider).listarPorProveedor(proveedorId);
+      if (mounted) setState(() => _serviciosPorProveedor[proveedorId] = servicios);
+    } on ApiException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('No se pudieron cargar los servicios: ${e.mensaje}')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _cargandoServicios.remove(proveedorId));
+    }
+  }
+
+  /// Sincroniza los servicios consultando el adapter del proveedor.
+  Future<void> _sincronizarServicios(ProveedorDto proveedor) async {
+    final confirmar = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Sincronizar servicios — ${proveedor.nombre}'),
+        content: const Text(
+          'Se consultará el adapter del proveedor para descubrir sus servicios actuales. '
+          'Los que no existan en el catálogo se crearán; los que ya existan se actualizarán. '
+          'NO se cambia el estado (habilitado/deshabilitado) de los existentes.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancelar')),
+          FilledButton(onPressed: () => Navigator.of(dialogContext).pop(true), child: const Text('Sincronizar')),
+        ],
+      ),
+    );
+    if (confirmar != true) return;
+
+    setState(() => _sincronizando.add(proveedor.id));
+    try {
+      final servicios = await ref.read(serviciosPaqueteriaServiceProvider).sincronizar(proveedor.id);
+      if (mounted) {
+        setState(() => _serviciosPorProveedor[proveedor.id] = servicios);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('${servicios.length} servicio(s) sincronizado(s).')),
+        );
+      }
+    } on ApiException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.mensaje)));
+      }
+    } finally {
+      if (mounted) setState(() => _sincronizando.remove(proveedor.id));
+    }
+  }
+
+  /// Prende/apaga un servicio puntual.
+  Future<void> _cambiarHabilitadoServicio(ServicioPaqueteriaDto servicio) async {
+    setState(() => _cambiandoServicio.add(servicio.id));
+    try {
+      final actualizado = await ref
+          .read(serviciosPaqueteriaServiceProvider)
+          .habilitar(servicio.id, habilitado: !servicio.habilitado);
+      // Reemplazar el servicio en la lista cacheada.
+      if (mounted) {
+        setState(() {
+          final lista = _serviciosPorProveedor[servicio.proveedorId];
+          if (lista != null) {
+            final indice = lista.indexWhere((s) => s.id == servicio.id);
+            if (indice != -1) lista[indice] = actualizado;
+          }
+        });
+      }
+    } on ApiException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.mensaje)));
+    } finally {
+      if (mounted) setState(() => _cambiandoServicio.remove(servicio.id));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -338,6 +435,8 @@ class _ProveedoresPageState extends ConsumerState<ProveedoresPage> {
                 ),
               ],
             ),
+            // ─── Servicios de paquetería (2026-10-05) ───
+            _expansionServicios(context, proveedor),
             ExpansionTile(
               tilePadding: EdgeInsets.zero,
               title: Text('Cuentas (${proveedor.cuentas.length})'),
@@ -362,6 +461,128 @@ class _ProveedoresPageState extends ConsumerState<ProveedoresPage> {
     );
   }
 
+  /// ExpansionTile con los servicios del proveedor (2026-10-05).
+  /// Al expandir, carga los servicios del backend (lazy load).
+  Widget _expansionServicios(BuildContext context, ProveedorDto proveedor) {
+    final servicios = _serviciosPorProveedor[proveedor.id];
+    final cargando = _cargandoServicios.contains(proveedor.id);
+    final sincronizando = _sincronizando.contains(proveedor.id);
+
+    return ExpansionTile(
+      tilePadding: EdgeInsets.zero,
+      onExpansionChanged: (abierto) {
+        // Lazy load: solo carga los servicios la primera vez.
+        if (abierto && servicios == null && !cargando) {
+          _cargarServicios(proveedor.id);
+        }
+      },
+      title: Row(
+        children: [
+          const Icon(Icons.category_outlined, size: 20),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              servicios == null ? 'Servicios' : 'Servicios (${servicios.length})',
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+          ),
+          if (servicios != null)
+            Chip(
+              label: Text('${servicios.where((s) => s.habilitado).length} activos'),
+              visualDensity: VisualDensity.compact,
+              backgroundColor: Colors.green.withValues(alpha: 0.15),
+            ),
+        ],
+      ),
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Servicios que ofrece este proveedor. Los deshabilitados no se cotizan ni se ofrecen en masivas.',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+              const SizedBox(width: 8),
+              FilledButton.tonalIcon(
+                onPressed: sincronizando ? null : () => _sincronizarServicios(proveedor),
+                icon: sincronizando
+                    ? const SizedBox(height: 16, width: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.sync, size: 18),
+                label: Text(sincronizando ? 'Sincronizando…' : 'Sincronizar'),
+              ),
+            ],
+          ),
+        ),
+        if (cargando)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 16),
+            child: Center(child: CircularProgressIndicator()),
+          )
+        else if (servicios == null || servicios.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 16),
+            child: Text('Todavía no hay servicios. Presiona "Sincronizar" para descubrirlos.'),
+          )
+        else
+          for (final servicio in servicios) _filaServicio(context, servicio),
+      ],
+    );
+  }
+
+  Widget _filaServicio(BuildContext context, ServicioPaqueteriaDto servicio) {
+    final cambiando = _cambiandoServicio.contains(servicio.id);
+    final tema = Theme.of(context);
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        border: Border.all(
+          color: servicio.habilitado ? tema.colorScheme.primary.withValues(alpha: 0.3) : tema.dividerColor,
+        ),
+        borderRadius: BorderRadius.circular(8),
+        color: servicio.habilitado ? tema.colorScheme.primary.withValues(alpha: 0.03) : null,
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  servicio.nombre,
+                  style: tema.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: servicio.habilitado ? null : tema.colorScheme.outline,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  servicio.codigo,
+                  style: tema.textTheme.bodySmall?.copyWith(
+                    color: tema.colorScheme.outline,
+                    fontFamily: 'monospace',
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          if (cambiando)
+            const SizedBox(height: 24, width: 24, child: CircularProgressIndicator(strokeWidth: 2))
+          else
+            Switch(
+              value: servicio.habilitado,
+              onChanged: (_) => _cambiarHabilitadoServicio(servicio),
+            ),
+        ],
+      ),
+    );
+  }
+
   /// Ver Cuenta.ModoCosteo en el backend — de dónde sale el costo al cotizar.
   Future<void> _cambiarModoCosteo(ProveedorDto proveedor, CuentaDto cuenta, ModoCosteo modo) async {
     if (modo == cuenta.modoCosteo) return;
@@ -381,7 +602,7 @@ class _ProveedoresPageState extends ConsumerState<ProveedoresPage> {
 
   /// Renglón de una cuenta: nombre + acciones arriba, y abajo los chips de
   /// estado en un Wrap para que en celular se acomoden en varias líneas en
-  /// vez de aplastar el nombre (antes todo iba en una sola Row).
+  /// vez de aplastar el nombre.
   Widget _filaCuenta(BuildContext context, ProveedorDto proveedor, CuentaDto cuenta) {
     final procesando = _procesando.contains(cuenta.id);
     final tema = Theme.of(context);
@@ -436,7 +657,6 @@ class _ProveedoresPageState extends ConsumerState<ProveedoresPage> {
             runSpacing: 6,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              // Modo de costeo: se toca para cambiarlo (menú con descripción).
               PopupMenuButton<ModoCosteo>(
                 enabled: !procesando,
                 tooltip: 'Cambiar modo de costeo',

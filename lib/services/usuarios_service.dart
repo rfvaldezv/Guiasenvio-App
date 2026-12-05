@@ -311,6 +311,17 @@ class UsuariosService {
     }
   }
 
+  /// Habilita o quita a un Vendedor/Agente ya existente el permiso de usar
+  /// "Guías masivas" — complementa al checkbox del alta (ver
+  /// UsuariosController.EstablecerPuedeGuiasMasivas). Exclusivo de Administrador.
+  Future<void> establecerPuedeGuiasMasivas(String usuarioId, bool puede) async {
+    try {
+      await _dio.post<void>('/usuarios/$usuarioId/puede-guias-masivas', data: {'puede': puede});
+    } on DioException catch (e) {
+      throw mapearErrorDio(e);
+    }
+  }
+
   /// Fija (o quita, con null) el markup que este Vendedor aplica al revender
   /// a los vendedores que registre debajo de sí — ver
   /// Usuario.PorcentajeMarkupPropio en el backend. Exclusivo de

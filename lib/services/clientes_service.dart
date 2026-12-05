@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/network/api_exception.dart';
 import '../core/network/dio_client.dart';
 import '../models/cliente_final.dart';
+import '../models/servicio_paqueteria.dart';
 
 class RegistrarClienteRequest {
   const RegistrarClienteRequest({
@@ -23,13 +24,7 @@ class RegistrarClienteRequest {
   final String vendedorId;
   final String? rfc;
   final double? limiteCredito;
-
-  /// Solo tiene sentido cuando [segmento] es L5 Crédito.
   final int? diasCredito;
-
-  /// Checkout de invitado (ver ClienteFinal.EsOcasional en el backend y
-  /// cotizador_page.dart _checkoutInvitado) — true solo cuando este cliente
-  /// se está creando al vuelo para cobrar una guía sin cliente seleccionado.
   final bool esOcasional;
 
   Map<String, dynamic> toJson() => {
@@ -58,9 +53,7 @@ class ClientesService {
   }
 
   /// Vuelve a consultar un cliente por id — útil para refrescar
-  /// tieneTarjetaGuardada/tarjetaMarca/etc. después de gestionar su tarjeta
-  /// (ver GestionarMetodoPagoPage) sin tener que recargar toda la lista de
-  /// clientes del vendedor.
+  /// tieneTarjetaGuardada/tarjetaMarca/etc. después de gestionar su tarjeta.
   Future<ClienteFinalDto> obtenerPorId(String id) async {
     try {
       final respuesta = await _dio.get<Map<String, dynamic>>('/clientes/$id');
@@ -70,10 +63,7 @@ class ClientesService {
     }
   }
 
-  /// Clientes propios + los de todo el equipo (cada Agente a cargo) —
-  /// respalda la pantalla "Clientes" para el rol Vendedor (ver
-  /// ClientesController.ListarMiEquipo). El vendedor autenticado se resuelve
-  /// del JWT en el backend, nunca se manda aquí.
+  /// Clientes propios + los de todo el equipo (cada Agente a cargo).
   Future<List<ClienteFinalDto>> listarMiEquipo() async {
     try {
       final respuesta = await _dio.get<List<dynamic>>('/clientes/mi-equipo');
@@ -84,11 +74,7 @@ class ClientesService {
   }
 
   /// Buscador de autocompletado por razón social/RFC/email, acotado a
-  /// clientes activos y a 25 resultados (ver ClientesController.Buscar) —
-  /// para que un Usuario Administrativo con la cachucha Ingresos o
-  /// Cobranza encuentre un cliente sin conocer su vendedor de antemano.
-  /// [texto] vacío o null trae los primeros clientes activos, para no
-  /// dejar el picker vacío al abrirlo.
+  /// clientes activos y a 25 resultados.
   Future<List<ClienteFinalDto>> buscar({String? texto}) async {
     try {
       final respuesta = await _dio.get<List<dynamic>>(
@@ -101,13 +87,18 @@ class ClientesService {
     }
   }
 
-  /// Reporte de cartera (saldo vs. límite de crédito) — panel de Reportes,
-  /// solo Administrador. Sin [vendedorId], regresa la de todos los vendedores.
-  Future<List<ClienteCarteraDto>> cartera({String? vendedorId}) async {
+  /// Reporte de cartera (saldo vs. límite de crédito) — panel de Reportes.
+  Future<List<ClienteCarteraDto>> cartera({
+    String? vendedorId,
+    bool soloMios = false,
+  }) async {
     try {
       final respuesta = await _dio.get<List<dynamic>>(
         '/clientes/cartera',
-        queryParameters: {if (vendedorId != null) 'vendedorId': vendedorId},
+        queryParameters: {
+          if (vendedorId != null) 'vendedorId': vendedorId,
+          if (soloMios) 'soloMios': true,
+        },
       );
       return (respuesta.data ?? []).map((e) => ClienteCarteraDto.fromJson(e as Map<String, dynamic>)).toList();
     } on DioException catch (e) {
@@ -124,12 +115,7 @@ class ClientesService {
     }
   }
 
-  /// Corrige los datos capturados al dar de alta (razón social, contacto,
-  /// RFC y los 3 datos de CFDI 4.0 del receptor) — nunca el esquema de pago
-  /// ni la tarjeta guardada, que tienen sus propias acciones (ver
-  /// ActualizarClienteCommand en el backend). El resultado no trae saldo
-  /// (siempre null aquí) — si se necesita, vuelve a consultar con
-  /// [obtenerPorId] después.
+  /// Corrige los datos capturados al dar de alta.
   Future<ClienteFinalDto> actualizar(
     String clienteFinalId, {
     required String razonSocial,
@@ -160,11 +146,7 @@ class ClientesService {
   }
 
   /// Registra (o reemplaza) la tarjeta guardada del cliente para el esquema
-  /// PagoInmediato (Openpay) — [tokenTarjeta]/[deviceSessionId] vienen del
-  /// WebView de Openpay.js (ver TarjetaOpenpayWebView), nunca del número de
-  /// tarjeta real. [autorizado] debe venir de una casilla que el cliente
-  /// marcó explícitamente (ver ClienteFinal.RegistrarMetodoPago en el
-  /// backend, que lo vuelve a exigir como segunda barrera).
+  /// PagoInmediato (Openpay).
   Future<ClienteFinalDto> registrarMetodoPago(
     String clienteFinalId, {
     required String tokenTarjeta,
@@ -187,10 +169,7 @@ class ClientesService {
   }
 
   /// Cambia el segmento comercial del cliente (y, si aplica, su límite/días
-  /// de crédito) — ver ActualizarEsquemaPagoCommand en el backend. La
-  /// respuesta es 204 sin cuerpo, así que quien llame debe volver a
-  /// consultar el cliente (ver [obtenerPorId]) para refrescar la UI con el
-  /// nuevo segmento.
+  /// de crédito) — ver ActualizarEsquemaPagoCommand en el backend.
   Future<void> cambiarSegmento(
     String clienteFinalId, {
     required Segmento segmento,
@@ -211,11 +190,7 @@ class ClientesService {
     }
   }
 
-  /// Liga (o quita, con [cuentaId] null) la cuenta exclusiva de este cliente
-  /// — ver ClienteFinal.CuentaExclusivaId en el backend. A partir de esto,
-  /// aceptar una cotización de este cliente contra otra cuenta se rechaza, y
-  /// es lo que usa el generador masivo de guías para saber contra qué cuenta
-  /// generar las suyas.
+  /// Liga (o quita, con [cuentaId] null) la cuenta exclusiva de este cliente.
   Future<ClienteFinalDto> asignarCuentaExclusiva(String clienteFinalId, {required String? cuentaId}) async {
     try {
       final respuesta = await _dio.put<Map<String, dynamic>>(
@@ -228,26 +203,7 @@ class ClientesService {
     }
   }
 
-  /// Fija (o quita, con [porcentaje] null) el porcentaje de reventa de este
-  /// cliente — ver ActualizarPorcentajeReventaCommand en el backend.
-  /// Puramente informativo: no afecta el Tarifario/Segmento de este cliente
-  /// ni lo que se le factura, solo lo que su propia app usa para sugerirle
-  /// un precio de reventa y su utilidad (ver
-  /// ClienteFinalDto.calcularPrecioReventa/calcularUtilidadReventa).
-  /// % de utilidad propio del cliente (null lo quita) — Administrador. Ver
-  /// ClienteFinal.PorcentajeMargenPersonalizado en el backend.
-  Future<ClienteFinalDto> establecerPorcentajeMargen(String clienteFinalId, {required double? porcentaje}) async {
-    try {
-      final respuesta = await _dio.put<Map<String, dynamic>>(
-        '/clientes/$clienteFinalId/porcentaje-margen',
-        data: {'porcentaje': porcentaje},
-      );
-      return ClienteFinalDto.fromJson(respuesta.data!);
-    } on DioException catch (e) {
-      throw mapearErrorDio(e);
-    }
-  }
-
+  /// Fija (o quita) el porcentaje de reventa de este cliente.
   Future<ClienteFinalDto> actualizarPorcentajeReventa(String clienteFinalId, {required double? porcentaje}) async {
     try {
       final respuesta = await _dio.put<Map<String, dynamic>>(
@@ -260,8 +216,21 @@ class ClientesService {
     }
   }
 
+  /// % de utilidad propio del cliente (null lo quita) — Administrador.
+  Future<ClienteFinalDto> establecerPorcentajeMargen(String clienteFinalId, {required double? porcentaje}) async {
+    try {
+      final respuesta = await _dio.put<Map<String, dynamic>>(
+        '/clientes/$clienteFinalId/porcentaje-margen',
+        data: {'porcentaje': porcentaje},
+      );
+      return ClienteFinalDto.fromJson(respuesta.data!);
+    } on DioException catch (e) {
+      throw mapearErrorDio(e);
+    }
+  }
+
   /// Quita la tarjeta guardada — el cliente siempre puede volver a
-  /// registrar una nueva después (ver README, requisito confirmado).
+  /// registrar una nueva después.
   Future<void> eliminarMetodoPago(String clienteFinalId) async {
     try {
       await _dio.delete<void>('/clientes/$clienteFinalId/metodo-pago');
@@ -270,12 +239,59 @@ class ClientesService {
     }
   }
 
-  /// Checkout de invitado (ver ClienteFinal.EsOcasional en el backend): ya
-  /// cobrada la guía, el comprador aceptó guardar su tarjeta para la
-  /// próxima — este cliente deja de estar oculto del selector normal.
+  /// Checkout de invitado (ver ClienteFinal.EsOcasional en el backend).
   Future<void> convertirEnRegular(String clienteFinalId) async {
     try {
       await _dio.post<void>('/clientes/$clienteFinalId/convertir-en-regular');
+    } on DioException catch (e) {
+      throw mapearErrorDio(e);
+    }
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  //  Servicios permitidos del cliente (2026-10-05)
+  // ─────────────────────────────────────────────────────────────
+
+  /// Lista los servicios permitidos actuales del cliente.
+  /// Lista vacía = sin restricción (todos los de su cuenta exclusiva).
+  Future<List<String>> listarServiciosPermitidos(String clienteFinalId) async {
+    try {
+      final respuesta = await _dio.get<List<dynamic>>('/clientes/$clienteFinalId/servicios-permitidos');
+      return (respuesta.data ?? []).map((e) => e as String).toList();
+    } on DioException catch (e) {
+      throw mapearErrorDio(e);
+    }
+  }
+
+  /// Establece los servicios permitidos del cliente.
+  /// Vacío = sin restricción.
+  Future<List<String>> establecerServiciosPermitidos(
+    String clienteFinalId, {
+    required List<String> servicioIds,
+  }) async {
+    try {
+      final respuesta = await _dio.put<List<dynamic>>(
+        '/clientes/$clienteFinalId/servicios-permitidos',
+        data: {'servicioIds': servicioIds},
+      );
+      return (respuesta.data ?? []).map((e) => e as String).toList();
+    } on DioException catch (e) {
+      throw mapearErrorDio(e);
+    }
+  }
+
+  /// Carga los servicios disponibles de una cuenta puntual (para el diálogo
+  /// de restricciones). Reusa el service de servicios de paquetería — ver
+  /// ServiciosPaqueteriaService. Se expone aquí para no exponer 2 services
+  /// al llamador.
+  Future<List<ServicioPaqueteriaDto>> listarServiciosDeCuenta(String cuentaId, String proveedorId) async {
+    try {
+      final respuesta = await _dio.get<List<dynamic>>('/proveedores/$proveedorId/servicios');
+      final servicios = (respuesta.data ?? [])
+          .map((e) => ServicioPaqueteriaDto.fromJson(e as Map<String, dynamic>))
+          .toList();
+      // Filtrar los habilitados (los deshabilitados no se pueden permitir).
+      return servicios.where((s) => s.habilitado).toList();
     } on DioException catch (e) {
       throw mapearErrorDio(e);
     }

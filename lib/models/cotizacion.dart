@@ -31,7 +31,6 @@ class CotizacionDto {
     required this.vendedorId,
     required this.proveedorId,
     required this.cuentaId,
-    required this.tarifarioId,
     required this.origen,
     required this.destino,
     required this.pesoKg,
@@ -57,7 +56,6 @@ class CotizacionDto {
   final String vendedorId;
   final String proveedorId;
   final String cuentaId;
-  final String? tarifarioId;
   final String origen;
   final String destino;
   final double pesoKg;
@@ -91,7 +89,6 @@ class CotizacionDto {
         vendedorId: json['vendedorId'] as String,
         proveedorId: json['proveedorId'] as String,
         cuentaId: json['cuentaId'] as String,
-        tarifarioId: json['tarifarioId'] as String?,
         origen: json['origen'] as String,
         destino: json['destino'] as String,
         pesoKg: (json['pesoKg'] as num).toDouble(),

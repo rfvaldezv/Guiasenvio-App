@@ -243,12 +243,11 @@ class _MatricesTabState extends ConsumerState<_MatricesTab> {
                 onTap: () => _verDetalle(m),
                 title: Text(m.nombre),
                 subtitle: Text(
-                  '${m.paqueteria}${m.servicio != null ? ' · ${m.servicio}' : ''} · desde ${_fecha.format(m.vigenteDesde.toLocal())}\n'
-                  '${m.totalRenglones} renglones · ${m.usaZonas ? 'con zonas' : 'sin zonas'} · '
-                  '${m.incluyeIva ? 'IVA incluido' : 'sin IVA'}'
-                  '${m.porcentajeCombustible > 0 ? ' · combustible ${_kg(m.porcentajeCombustible)}%' : ''}'
-                  '${m.costoKgAdicional != null ? ' · kg adicional ${_moneda.format(m.costoKgAdicional)}' : ''}',
-                ),
+                    '${m.paqueteria}${m.servicio != null ? ' · ${m.servicio}' : ''} · desde ${_fecha.format(m.vigenteDesde.toLocal())}\n'
+                    '${m.totalRenglones} renglones · ${m.usaZonas ? 'con zonas' : 'sin zonas'}'
+                    '${m.porcentajeCombustible > 0 ? ' · combustible ${_kg(m.porcentajeCombustible)}%' : ''}'
+                    '${m.costoKgAdicional != null ? ' · kg adicional ${_moneda.format(m.costoKgAdicional)}' : ''}'
+                    '${m.sobreprecioZonaExtendida != null ? ' · sobreprecio extendida ${_moneda.format(m.sobreprecioZonaExtendida!)}' : ''}',                ),
                 isThreeLine: true,
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -289,7 +288,7 @@ class _ImportarMatrizDialogState extends ConsumerState<_ImportarMatrizDialog> {
   final _tiempo = TextEditingController();
   final _combustible = TextEditingController(text: '0');
   final _kgAdicional = TextEditingController();
-  bool _incluyeIva = false;
+  final _sobreprecioExtendida = TextEditingController();
   bool? _usaZonas; // null = detectar
   DateTime _vigenteDesde = DateTime.now();
   String? _archivoNombre;
@@ -299,8 +298,8 @@ class _ImportarMatrizDialogState extends ConsumerState<_ImportarMatrizDialog> {
 
   @override
   void dispose() {
-    for (final c in [_nombre, _paqueteria, _servicio, _tiempo, _combustible, _kgAdicional]) {
-      c.dispose();
+for (final c in [_nombre, _paqueteria, _servicio, _tiempo, _combustible, _kgAdicional, _sobreprecioExtendida]) {
+    c.dispose();
     }
     super.dispose();
   }
@@ -350,7 +349,9 @@ class _ImportarMatrizDialogState extends ConsumerState<_ImportarMatrizDialog> {
             servicio: _servicio.text.trim().isEmpty ? null : _servicio.text.trim(),
             tiempoEntrega: _tiempo.text.trim().isEmpty ? null : _tiempo.text.trim(),
             vigenteDesde: DateTime(_vigenteDesde.year, _vigenteDesde.month, _vigenteDesde.day),
-            incluyeIva: _incluyeIva,
+            sobreprecioZonaExtendida: _sobreprecioExtendida.text.trim().isEmpty 
+                ? null 
+                : double.parse(_sobreprecioExtendida.text.trim()),
             porcentajeCombustible: double.parse(_combustible.text.trim()),
             costoKgAdicional: _kgAdicional.text.trim().isEmpty ? null : double.parse(_kgAdicional.text.trim()),
             usaZonas: _usaZonas,
@@ -403,15 +404,35 @@ class _ImportarMatrizDialogState extends ConsumerState<_ImportarMatrizDialog> {
                 TextFormField(controller: _servicio, decoration: const InputDecoration(labelText: 'Servicio (opcional)', hintText: 'Estándar')),
                 TextFormField(controller: _tiempo, decoration: const InputDecoration(labelText: 'Tiempo de entrega (opcional)', hintText: '2-5 días hábiles')),
                 const SizedBox(height: 8),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  value: _incluyeIva,
-                  onChanged: (v) => setState(() => _incluyeIva = v),
-                  title: const Text('Los costos incluyen IVA'),
-                  subtitle: const Text(
-                    'Normalmente NO (las listas vienen antes de IVA). Si la prendes, se le quita el IVA vigente de la '
-                    'empresa antes de aplicar el margen; el IVA siempre se suma al facturar.',
+                Card(
+                  margin: EdgeInsets.zero,
+                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Row(
+                      children: [
+                        Icon(Icons.info_outline, color: Theme.of(context).colorScheme.primary),
+                        const SizedBox(width: 8),
+                        const Expanded(
+                          child: Text(
+                            'Todos los montos del CSV deben capturarse CON IVA incluido (16%).',
+                            style: TextStyle(fontWeight: FontWeight.w500),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
+                ),
+                const SizedBox(height: 8),
+                TextFormField(
+                  controller: _sobreprecioExtendida,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(
+                    labelText: 'Sobreprecio zona extendida (opcional, CON IVA)',
+                    helperText: 'Monto fijo que se suma cuando el CP destino es zona extendida. Vacío = no aplica.',
+                    prefixText: r'$ ',
+                  ),
+                  validator: (v) => _numero(v, opcional: true),
                 ),
                 TextFormField(
                   controller: _combustible,
@@ -499,7 +520,7 @@ class _DetalleMatrizDialog extends ConsumerWidget {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text('${m.nombre} · ${m.paqueteria} · ${m.incluyeIva ? 'IVA incluido' : 'sin IVA'}'),
+                Text('${m.nombre} · ${m.paqueteria} · precios con IVA incluido'),
                 const SizedBox(height: 8),
                 Expanded(
                   child: SingleChildScrollView(
@@ -843,10 +864,8 @@ class _SimuladorTabState extends ConsumerState<_SimuladorTab> {
                         if (r.cargoCombustible > 0) Text('Combustible: ${_moneda.format(r.cargoCombustible)}'),
                         if (r.recargos > 0) Text('Recargos: ${_moneda.format(r.recargos)} (${r.detalleRecargos})'),
                         const Divider(),
-                        Text('Total matriz${r.incluyeIva ? ' (con IVA)' : ''}: ${_moneda.format(r.costoTotalMatriz)}'),
-                        Text('Costo sin IVA (base para el margen): ${_moneda.format(r.costoSinIva)}',
-                            style: const TextStyle(fontWeight: FontWeight.w600)),
-                      ],
+                        Text('Costo total (con IVA): ${_moneda.format(r.costoTotal)}',
+                        style: const TextStyle(fontWeight: FontWeight.w600)),                      ],
                     ),
             ),
           ),

@@ -14,11 +14,16 @@ class MasivosService {
 
   /// Cotización de PRUEBA del lote (no genera guías). Puede tardar con
   /// cientos de renglones, por eso el timeout amplio.
+  ///
+  /// [servicioPaqueteriaId] (2026-10-05): si la cuenta tiene varios servicios
+  /// habilitados (Manuable), hay que indicar cuál usar. Si solo tiene uno,
+  /// el backend lo autodetecta y este parámetro puede ir null.
   Future<ResultadoCotizacionLoteDto> cotizarLote({
     required String clienteFinalId,
     required String cuentaId,
     required Uint8List archivo,
     required String nombreArchivo,
+    String? servicioPaqueteriaId,
   }) async {
     try {
       final r = await _dio.post<Map<String, dynamic>>(
@@ -28,6 +33,7 @@ class MasivosService {
           'cuentaId': cuentaId,
           'archivoBase64': base64Encode(archivo),
           'nombreArchivo': nombreArchivo,
+          if (servicioPaqueteriaId != null) 'servicioPaqueteriaId': servicioPaqueteriaId,
         },
         options: Options(receiveTimeout: const Duration(minutes: 5), sendTimeout: const Duration(minutes: 2)),
       );
@@ -38,12 +44,15 @@ class MasivosService {
   }
 
   /// Crea el lote y empieza a generar las guías REALES en segundo plano.
+  ///
+  /// [servicioPaqueteriaId] (2026-10-05): mismo criterio que cotizarLote.
   Future<LoteGuiasDto> crearLote({
     required String clienteFinalId,
     required String cuentaId,
     required Uint8List archivo,
     required String nombreArchivo,
     required String contenidoPorDefecto,
+    String? servicioPaqueteriaId,
   }) async {
     try {
       final r = await _dio.post<Map<String, dynamic>>(
@@ -54,6 +63,7 @@ class MasivosService {
           'archivoBase64': base64Encode(archivo),
           'nombreArchivo': nombreArchivo,
           'contenidoPorDefecto': contenidoPorDefecto,
+          if (servicioPaqueteriaId != null) 'servicioPaqueteriaId': servicioPaqueteriaId,
         },
         options: Options(receiveTimeout: const Duration(minutes: 5), sendTimeout: const Duration(minutes: 2)),
       );

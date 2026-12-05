@@ -60,6 +60,8 @@ class CrearCotizacionRequest {
     required this.segmento,
     this.paqueteriaSeleccionada,
     this.servicioSeleccionado,
+    this.servicioPaqueteriaId,
+    this.codigoServicio,
   });
 
   final String vendedorId;
@@ -89,6 +91,19 @@ class CrearCotizacionRequest {
   /// el proveedor no distingue nivel de servicio.
   final String? servicioSeleccionado;
 
+  /// Id del servicio puntual del catálogo (ServicioPaqueteria) — 2026-10-05.
+  /// A diferencia de [paqueteriaSeleccionada]/[servicioSeleccionado] (que son
+  /// strings del adapter), este es el Id estable del catálogo administrable.
+  /// El backend lo guarda en la Cotizacion y lo propaga a la Guia al generar.
+  /// Null si el adapter no trajo servicio del catálogo (adapters legacy o
+  /// catálogo sin sincronizar).
+  final String? servicioPaqueteriaId;
+
+  /// Snapshot del código del servicio (ServicioPaqueteria.Codigo) — 2026-10-05.
+  /// Ej: "MANUABLE-ESTAFETA-STANDARD". Se guarda junto al Id por si el
+  /// catálogo cambia después.
+  final String? codigoServicio;
+
   Map<String, dynamic> toJson() => {
         'vendedorId': vendedorId,
         'proveedorId': proveedorId,
@@ -102,6 +117,8 @@ class CrearCotizacionRequest {
         'segmento': segmento,
         if (paqueteriaSeleccionada != null) 'paqueteriaSeleccionada': paqueteriaSeleccionada,
         if (servicioSeleccionado != null) 'servicioSeleccionado': servicioSeleccionado,
+        if (servicioPaqueteriaId != null) 'servicioPaqueteriaId': servicioPaqueteriaId,
+        if (codigoServicio != null) 'codigoServicio': codigoServicio,
       };
 }
 
@@ -134,8 +151,7 @@ class CotizacionesService {
   /// cotizar — aquí se manda para que el backend lo asigne y, de paso,
   /// revise si ese cliente en particular tiene su propio tarifario.
   /// [clienteFinalId] null es válido: lo usa un Agente, que nunca elige
-  /// cliente — el backend lo resuelve solo a partir del JWT (el Agente ES
-  /// el cliente final, ver AceptarCotizacionCommand).
+  /// cliente — el backend lo resuelve solo a partir del JWT.
   ///
   /// [precioManual]: precio de venta capturado a mano (sin IVA). El backend
   /// lo rechaza si es menor al sugerido para el cliente.

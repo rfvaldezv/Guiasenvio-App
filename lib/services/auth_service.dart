@@ -10,15 +10,18 @@ class LoginResponse {
     required this.token,
     required this.usuarioId,
     required this.nombre,
+    required this.email,
     required this.rol,
     this.usuarioAgrupadorId,
     this.permisosAdministrativos = const [],
     this.puedeRegistrarUsuarios = false,
+    this.puedeGuiasMasivas = false,
   });
 
   final String token;
   final String usuarioId;
   final String nombre;
+  final String email;
   final String rol;
 
   /// Vendedor al que este usuario está ligado — null si no aplica. Ver
@@ -34,10 +37,16 @@ class LoginResponse {
   /// usuarios en "Mi equipo" (ver SesionUsuario.puedeRegistrarUsuarios).
   final bool puedeRegistrarUsuarios;
 
+  /// Solo tiene sentido cuando [rol] es "Vendedor" o "Agente" — si puede
+  /// usar la funcionalidad de "Guías masivas" (ver
+  /// SesionUsuario.puedeGuiasMasivas).
+  final bool puedeGuiasMasivas;
+
   factory LoginResponse.fromJson(Map<String, dynamic> json) => LoginResponse(
         token: json['token'] as String,
         usuarioId: json['usuarioId'] as String,
         nombre: json['nombre'] as String,
+        email: json['email'] as String,
         rol: json['rol'] as String,
         usuarioAgrupadorId: json['usuarioAgrupadorId'] as String?,
         permisosAdministrativos: (json['permisosAdministrativos'] as List<dynamic>?)
@@ -45,12 +54,14 @@ class LoginResponse {
                 .toList() ??
             const [],
         puedeRegistrarUsuarios: json['puedeRegistrarUsuarios'] as bool? ?? false,
+        puedeGuiasMasivas: json['puedeGuiasMasivas'] as bool? ?? false,
       );
 }
 
-/// Respuesta de /auth/registrar y /auth/reenviar-confirmacion — a
-/// diferencia de [LoginResponse], no trae token: ninguna de las dos
-/// acciones inicia sesión, solo confirman qué se hizo con el correo.
+/// Respuesta de /auth/registrar, /auth/confirmar-email,
+/// /auth/reenviar-confirmacion y /auth/restablecer-password — a diferencia
+/// de [LoginResponse], no trae token: ninguna de estas acciones inicia
+/// sesión, solo confirman qué se hizo con el correo.
 class RegistroResponse {
   const RegistroResponse({required this.mensaje});
 
@@ -76,10 +87,12 @@ class AuthService {
   }
 
   /// Auto-registro desde la propia pantalla de login: crea la cuenta con rol
-  /// Mostrador (sin vendedor ligado). A diferencia de [login], ya NO inicia
-  /// sesión de una vez — la cuenta queda pendiente hasta que se confirma el
-  /// correo con el enlace que se le envía (ver [reenviarConfirmacion] si no
-  /// llega). [rfc] es obligatorio si [tipoPersona] es moral; opcional si es física.
+  /// Agente (dependiente por default del vendedor mostrador reservado del
+  /// sistema). A diferencia de [login], ya NO inicia sesión de una vez — la
+  /// cuenta queda pendiente hasta que se confirma el correo con el código
+  /// de 6 dígitos que se le envía (ver [confirmarEmail] y
+  /// [reenviarConfirmacion] si no llega). [rfc] es obligatorio si
+  /// [tipoPersona] es moral; opcional si es física.
   Future<RegistroResponse> registrar({
     required String nombre,
     required String email,
@@ -106,10 +119,32 @@ class AuthService {
     }
   }
 
-  /// Reenvía el correo de activación de una cuenta Mostrador pendiente de
-  /// confirmar. Deliberadamente anti-enumeración del lado del backend: la
-  /// respuesta es siempre el mismo mensaje genérico, exista o no una cuenta
-  /// con ese correo (ver AuthController.ReenviarConfirmacion).
+  /// Activa la cuenta a partir del código de 6 dígitos que el usuario
+  /// captura en la app (ver AuthController.ConfirmarEmail). Falla si el
+  /// código es incorrecto, ya expiró, o se agotaron los intentos — el
+  /// backend responde con el mensaje correspondiente que se propaga como
+  /// [ApiException].
+  Future<RegistroResponse> confirmarEmail({
+    required String email,
+    required String codigo,
+  }) async {
+    try {
+      final respuesta = await _dio.post<Map<String, dynamic>>(
+        '/auth/confirmar-email',
+        data: {'email': email, 'codigo': codigo},
+      );
+      return RegistroResponse.fromJson(respuesta.data!);
+    } on DioException catch (e) {
+      throw mapearErrorDio(e);
+    }
+  }
+
+  /// Reenvía el código de activación de una cuenta pendiente de confirmar.
+  /// Deliberadamente anti-enumeración del lado del backend: la respuesta es
+  /// siempre el mismo mensaje genérico, exista o no una cuenta con ese
+  /// correo (ver AuthController.ReenviarConfirmacion). También respeta el
+  /// rate limit de 1 minuto entre reenvíos sin avisar — el UI puede mostrar
+  /// una cuenta regresiva al usuario para que no parezca que falla.
   Future<RegistroResponse> reenviarConfirmacion(String email) async {
     try {
       final respuesta = await _dio.post<Map<String, dynamic>>('/auth/reenviar-confirmacion', data: {'email': email});

@@ -5,6 +5,7 @@ import '../../core/auth/auth_controller.dart';
 import '../../core/network/api_exception.dart';
 import '../../models/factura.dart';
 import '../../models/guia.dart';
+import '../../models/usuario.dart';
 import '../../services/usuarios_service.dart';
 import '../admin/buscar_facturas_tab.dart';
 import '../soporte/buscar_guias_tab.dart';
@@ -23,6 +24,11 @@ import '../soporte/buscar_guias_tab.dart';
 /// El rol Soporte no tiene acceso a Facturación (ver SesionUsuario.esSoporte
 /// / app_router.dart), así que solo ve las 2 pestañas de guías; Administrador
 /// ve las 3.
+///
+/// Toggle "Solo míos / Todo mi equipo" (2026-10-02): visible SOLO para
+/// Vendedor (Agente/Mostrador no tienen equipo debajo, y Admin/Soporte ven
+/// todo por default). Cuando está en "Solo míos", se manda soloMios=true al
+/// backend, que acota el scope únicamente al usuario autenticado.
 class CancelacionesPage extends ConsumerStatefulWidget {
   const CancelacionesPage({super.key});
 
@@ -32,30 +38,40 @@ class CancelacionesPage extends ConsumerStatefulWidget {
 
 class _CancelacionesPageState extends ConsumerState<CancelacionesPage> with SingleTickerProviderStateMixin {
   late final bool _esAdministrador;
+  late final bool _puedeVerEquipo;
   late final TabController _tabController;
 
   Map<String, String> _nombresPorId = {};
-  bool _cargandoUsuarios = true;
+  bool _soloMios = false;
 
   @override
   void initState() {
     super.initState();
-    // El rol no cambia mientras esta pantalla está abierta — se lee una sola
-    // vez, mismo criterio que el resto de las pantallas de esta app.
-    _esAdministrador = ref.read(authControllerProvider).valueOrNull?.esAdministrador ?? false;
+    final sesion = ref.read(authControllerProvider).valueOrNull;
+    _esAdministrador = sesion?.esAdministrador ?? false;
+    // Solo el Vendedor tiene equipo debajo (Agente y Mostrador son hojas de
+    // la pirámide). El toggle solo se muestra si aplica.
+    _puedeVerEquipo = sesion != null &&
+        sesion.rol == RolUsuario.vendedor;
+    // Por default: "Solo míos" (coherente con Mis Guías / Mis Facturas).
+    _soloMios = _puedeVerEquipo;
+
     _tabController = TabController(length: _esAdministrador ? 3 : 2, vsync: this);
-    _cargarUsuarios();
+
+    // Los nombres de vendedor se cargan en segundo plano (no bloquean la UI):
+    // el backend YA resuelve guia.vendedorNombre/clienteNombre (ver
+    // GuiaDto), así que este mapa es solo un respaldo por si alguna respuesta
+    // vieja en caché no los trae.
+    _cargarNombresDeVendedor();
   }
 
-  Future<void> _cargarUsuarios() async {
+  Future<void> _cargarNombresDeVendedor() async {
     try {
       final usuarios = await ref.read(usuariosServiceProvider).listarUsuarios();
       if (mounted) setState(() => _nombresPorId = {for (final u in usuarios) u.id: u.nombre});
     } on ApiException {
-      // No es crítico: si falla, BuscarGuiasTab simplemente muestra el id
-      // crudo del vendedor en vez de su nombre.
-    } finally {
-      if (mounted) setState(() => _cargandoUsuarios = false);
+      // Silencioso a propósito: el backend ya resuelve los nombres. Si este
+      // respaldo falla (p. ej. 403 para vendedor), no pasa nada.
     }
   }
 
@@ -67,12 +83,45 @@ class _CancelacionesPageState extends ConsumerState<CancelacionesPage> with Sing
 
   @override
   Widget build(BuildContext context) {
-    if (_cargandoUsuarios) {
-      return const Center(child: CircularProgressIndicator());
-    }
-
     return Column(
       children: [
+        // Toggle "Solo míos / Todo mi equipo" (solo Vendedor).
+        if (_puedeVerEquipo)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+            child: Card(
+              margin: EdgeInsets.zero,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                child: Row(
+                  children: [
+                    const Icon(Icons.filter_alt_outlined, size: 20),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text('Ver cancelaciones de:', style: TextStyle(fontWeight: FontWeight.w600)),
+                    ),
+                    SegmentedButton<bool>(
+                      segments: const [
+                        ButtonSegment<bool>(
+                          value: true,
+                          label: Text('Solo míos'),
+                          icon: Icon(Icons.person_outline, size: 18),
+                        ),
+                        ButtonSegment<bool>(
+                          value: false,
+                          label: Text('Todo mi equipo'),
+                          icon: Icon(Icons.groups_outlined, size: 18),
+                        ),
+                      ],
+                      selected: {_soloMios},
+                      onSelectionChanged: (seleccion) => setState(() => _soloMios = seleccion.first),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        const SizedBox(height: 8),
         Material(
           color: Theme.of(context).colorScheme.surface,
           child: TabBar(
@@ -89,9 +138,23 @@ class _CancelacionesPageState extends ConsumerState<CancelacionesPage> with Sing
           child: TabBarView(
             controller: _tabController,
             children: [
-              BuscarGuiasTab(nombresPorId: _nombresPorId, soloConSolicitudCancelacionPendiente: true),
-              BuscarGuiasTab(nombresPorId: _nombresPorId, estadoFijo: EstadoGuia.cancelada),
-              if (_esAdministrador) const BuscarFacturasTab(estadoFijo: EstadoFactura.cancelada),
+              // El ValueKey(_soloMios) fuerza que Flutter reconstruya el
+              // widget cuando cambia el toggle → initState() corre de nuevo →
+              // _buscar() se dispara con el nuevo scope.
+              BuscarGuiasTab(
+                key: ValueKey('solicitudes-$_soloMios'),
+                nombresPorId: _nombresPorId,
+                soloConSolicitudCancelacionPendiente: true,
+                soloMios: _soloMios,
+              ),
+              BuscarGuiasTab(
+                key: ValueKey('canceladas-$_soloMios'),
+                nombresPorId: _nombresPorId,
+                estadoFijo: EstadoGuia.cancelada,
+                soloMios: _soloMios,
+              ),
+              if (_esAdministrador)
+                const BuscarFacturasTab(estadoFijo: EstadoFactura.cancelada),
             ],
           ),
         ),

@@ -116,6 +116,9 @@ class GuiaDto {
     this.tieneSolicitudCancelacionPendiente = false,
     this.precioSugerido,
     this.canal = CanalGuia.cotizador,
+    this.urlRastreoPublico,
+    this.puedeCancelarse = true,
+    this.motivoNoCancelable,
   });
 
   final String id;
@@ -189,6 +192,23 @@ class GuiaDto {
   /// Por dónde entró la guía (Cotizador, Masiva, Histórico, API, WhatsApp).
   final CanalGuia canal;
 
+  /// URL pública de rastreo en la web de la paquetería real (Estafeta, DHL,
+  /// FedEx, UPS, iMile, PaqueteExpress, ampm...) — armada en el backend por
+  /// IUrlRastreoBuilder a partir de [paqueteriaReal] y [numeroGuia]. Null si
+  /// la paquetería no está en el catálogo del builder, o si la guía no tiene
+  /// número asignado. Cuando es null, la UI oculta el botón "Rastrear".
+  final String? urlRastreoPublico;
+
+  /// Si la guía puede cancelarse aún — ver GuiaDto.CalcularCancelabilidad en
+  /// el backend. False para guías EnTransito/Entregada/Cancelada. Cuando es
+  /// false, la UI oculta "Solicitar cancelación" y muestra [motivoNoCancelable].
+  final bool puedeCancelarse;
+
+  /// Mensaje para el usuario explicando por qué no se puede cancelar — null
+  /// cuando [puedeCancelarse] es true. Ej. "La guía ya fue recibida por la
+  /// paquetería. No procede cancelación."
+  final String? motivoNoCancelable;
+
   factory GuiaDto.fromJson(Map<String, dynamic> json) => GuiaDto(
         id: json['id'] as String,
         cotizacionId: json['cotizacionId'] as String?,
@@ -225,6 +245,9 @@ class GuiaDto {
         tieneSolicitudCancelacionPendiente: json['tieneSolicitudCancelacionPendiente'] as bool? ?? false,
         precioSugerido: (json['precioSugerido'] as num?)?.toDouble(),
         canal: canalGuiaFromJson(json['canal'] as String?),
+        urlRastreoPublico: json['urlRastreoPublico'] as String?,
+        puedeCancelarse: json['puedeCancelarse'] as bool? ?? true,
+        motivoNoCancelable: json['motivoNoCancelable'] as String?,
       );
 }
 

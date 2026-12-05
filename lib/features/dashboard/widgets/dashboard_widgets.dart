@@ -515,3 +515,111 @@ class UltimasGuiasCard extends StatelessWidget {
         ),
       );
 }
+
+// ═══════════════════════════════════════════════════════════════════════
+//  SLA Card (2026-10-03)
+// ═══════════════════════════════════════════════════════════════════════
+
+/// Tarjeta resumen del SLA de Soporte — se inserta en los 3 dashboards.
+/// Muestra el % de incidencias + semáforo + barra de progreso contra el
+/// estándar configurado. Al hacer tap navega a la pantalla completa /sla.
+///
+/// Diseño: reutiliza `colorSemaforo`/`fondoSemaforo` del resto del archivo
+/// para que quede visualmente consistente con los demás semáforos.
+class SlaCard extends StatelessWidget {
+  const SlaCard({
+    super.key,
+    required this.porcentajeIncidencias,
+    required this.estandar,
+    required this.estatus,
+    this.onTap,
+  });
+
+  final double porcentajeIncidencias;
+  final double estandar;
+  final SemaforoNivel estatus;
+  final VoidCallback? onTap;
+
+  String get _etiquetaSemaforo => switch (estatus) {
+        SemaforoNivel.verde => 'OK',
+        SemaforoNivel.amarillo => 'Atención',
+        SemaforoNivel.rojo => 'Alerta',
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final color = colorSemaforo(estatus);
+    // Normaliza la barra contra el estándar * 1.5 para que se vea el "exceso"
+    // cuando se pasa del estándar (sin llegar a desbordar visualmente).
+    final porcentajeBarra = estandar <= 0
+        ? 0.0
+        : (porcentajeIncidencias / (estandar * 1.5)).clamp(0.0, 1.0).toDouble();
+
+    return Card(
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.support_agent_outlined, color: color, size: 22),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'SLA de Soporte',
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  if (onTap != null)
+                    Row(
+                      children: [
+                        Text('Ver detalle', style: Theme.of(context).textTheme.bodySmall),
+                        const Icon(Icons.chevron_right, size: 18),
+                      ],
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    '${porcentajeIncidencias.toStringAsFixed(2)}%',
+                    style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                          color: color,
+                          fontWeight: FontWeight.bold,
+                        ),
+                  ),
+                  const SizedBox(width: 12),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      'incidencias · estándar ${estandar.toStringAsFixed(2)}%',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                  const Spacer(),
+                  SemaforoChip(nivel: estatus, texto: _etiquetaSemaforo),
+                ],
+              ),
+              const SizedBox(height: 12),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: LinearProgressIndicator(
+                  value: porcentajeBarra,
+                  minHeight: 8,
+                  color: color,
+                  backgroundColor: color.withValues(alpha: 0.15),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

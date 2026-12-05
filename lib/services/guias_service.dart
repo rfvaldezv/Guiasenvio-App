@@ -6,6 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/network/api_exception.dart';
 import '../core/network/dio_client.dart';
 import '../models/guia.dart';
+import '../models/cliente_final.dart';
+import '../models/ticket.dart';
 
 class GenerarGuiaRequest {
   const GenerarGuiaRequest({
@@ -31,6 +33,7 @@ class GenerarGuiaRequest {
     this.contenido,
     this.valorDeclarado,
     this.solicitarRecoleccion = false,
+    this.confirmadoSobreprecioExtendida = false,
   });
 
   final String cotizacionId;
@@ -40,14 +43,6 @@ class GenerarGuiaRequest {
   final String destinatarioNombre;
   final String destinatarioDireccion;
   final String? destinatarioTelefono;
-
-  /// Número exterior, número interior, colonia, ciudad, estado y email: no
-  /// todos los proveedores los necesitan (por eso son opcionales aquí
-  /// también), pero Ventromoda/Estafeta y Manuable sí los requieren para
-  /// generar la guía — si faltan, esa paquetería en particular regresará un
-  /// error al generar (Ventromoda puede resolver ciudad/estado solo a partir
-  /// del código postal si se dejan vacíos; Manuable no, y además exige
-  /// también el email y el teléfono de ambos contactos).
   final String? remitenteNumeroExterior;
   final String? remitenteNumeroInterior;
   final String? remitenteColonia;
@@ -60,19 +55,10 @@ class GenerarGuiaRequest {
   final String? destinatarioCiudad;
   final String? destinatarioEstado;
   final String? destinatarioEmail;
-
-  /// Descripción breve del contenido del paquete (algunos proveedores la
-  /// requieren en la guía, p. ej. Ventromoda/Estafeta).
   final String? contenido;
-
-  /// Valor declarado del paquete (seguro/aduana) — opcional aquí también,
-  /// pero Manuable exige que sea mayor a 0 para generar la guía.
   final double? valorDeclarado;
-
-  /// Pedir recolección a domicilio — solo debe mandarse true cuando la
-  /// opción elegida trae [OpcionCotizacionDto.soportaRecoleccion] en true;
-  /// si no, el backend lo rechaza.
   final bool solicitarRecoleccion;
+  final bool confirmadoSobreprecioExtendida;
 
   Map<String, dynamic> toJson() => {
         'cotizacionId': cotizacionId,
@@ -97,6 +83,7 @@ class GenerarGuiaRequest {
         if (contenido != null) 'contenido': contenido,
         if (valorDeclarado != null) 'valorDeclarado': valorDeclarado,
         'solicitarRecoleccion': solicitarRecoleccion,
+        if (confirmadoSobreprecioExtendida) 'confirmadoSobreprecioExtendida': true,
       };
 }
 
@@ -113,12 +100,6 @@ class GuiasService {
     }
   }
 
-  /// Certificación Openpay (2026-09-11): segundo paso de [generar] cuando
-  /// Openpay respondió 402 (ver ApiException.requiere3ds) — se manda
-  /// EXACTAMENTE la misma [request] del intento original más el `cargoId`
-  /// que venía en el 402, después de que el cliente completó el reto de 3D
-  /// Secure en Desafio3dsWebView (ver GuiasController.ConfirmarPago3ds /
-  /// ConfirmarPago3dsYGenerarGuiaCommand).
   Future<GuiaDto> confirmarPago3ds(GenerarGuiaRequest request, String cargoId) async {
     try {
       final respuesta = await _dio.post<Map<String, dynamic>>(
@@ -146,8 +127,6 @@ class GuiasService {
     }
   }
 
-  /// "Pendientes de facturar" de un vendedor, separadas en los dos pools del
-  /// cierre de mes — ver GuiasController.ListarPoolSinFacturar.
   Future<PoolFacturacionDto> poolSinFacturar(String vendedorId) async {
     try {
       final respuesta = await _dio.get<Map<String, dynamic>>('/guias/por-vendedor/$vendedorId/pool-sin-facturar');
@@ -166,10 +145,13 @@ class GuiasService {
     }
   }
 
-  /// Búsqueda de guías de CUALQUIER vendedor — para el panel de Soporte y
-  /// para el reporte de guías del panel de Reportes (ver
-  /// GuiasController.Buscar). Cada filtro es opcional; sin ninguno, regresa
-  /// las 500 guías más recientes.
+  /// Búsqueda de guías con TODOS los filtros (2026-12-04).
+  ///
+  /// Filtros nuevos respecto a la versión anterior:
+  /// - [tipoPago]: PagoInmediato / Prepago / Crédito.
+  /// - [soloSinCobro]: solo guías con OpenpayCargoId NULL (para auditar
+  ///   fraudes como el de Laura/kenneth).
+  /// - [paqueteriaReal]: filtra por paquetería real (Estafeta, FedEx, DHL...).
   Future<List<GuiaDto>> buscar({
     String? texto,
     String? vendedorId,
@@ -178,13 +160,12 @@ class GuiasService {
     DateTime? hasta,
     String? clienteFinalId,
     String? proveedorId,
-    // "Bandeja" de solicitudes de cancelación sin resolver (panel de
-    // Soporte) — ver GuiaDto.tieneSolicitudCancelacionPendiente. true = solo
-    // esas; se omite (null) para no filtrar, igual que el resto de filtros.
     bool? soloConSolicitudCancelacionPendiente,
-    // Por dónde entró la guía (Cotizador, Masiva, Histórico, API, WhatsApp);
-    // null = todas.
     CanalGuia? canal,
+    bool soloMios = false,
+    TipoPagoCliente? tipoPago,
+    bool? soloSinCobro,
+    String? paqueteriaReal,
   }) async {
     try {
       final respuesta = await _dio.get<List<dynamic>>(
@@ -200,6 +181,10 @@ class GuiasService {
           if (soloConSolicitudCancelacionPendiente != null)
             'soloConSolicitudCancelacionPendiente': soloConSolicitudCancelacionPendiente,
           if (canal != null) 'canal': canal.toJson(),
+          if (soloMios) 'soloMios': true,
+          if (tipoPago != null) 'tipoPago': tipoPago.name,
+          if (soloSinCobro != null) 'soloSinCobro': soloSinCobro,
+          if (paqueteriaReal != null && paqueteriaReal.isNotEmpty) 'paqueteriaReal': paqueteriaReal,
         },
       );
       return (respuesta.data ?? []).map((e) => GuiaDto.fromJson(e as Map<String, dynamic>)).toList();
@@ -208,25 +193,13 @@ class GuiasService {
     }
   }
 
-  /// "Solicitar cancelación" desde Soporte/Administrador — ver
-  /// CancelarGuiaCommand para la advertencia de que esto NO cancela nada del
-  /// lado del proveedor real, solo el estado interno de la guía.
-  ///
-  /// [reembolsarCliente] (default false, igual que el backend): si se manda
-  /// en true, además revierte el cobro al cliente según su esquema de pago
-  /// (abono a cuenta corriente si es Crédito, recarga de saldo si es
-  /// Prepago, o reembolso real vía Openpay si es PagoInmediato — ver
-  /// CancelarGuiaCommandHandler.RevertirCobroSiAplicaAsync). Es best-effort:
-  /// si el reembolso en Openpay falla, la guía igual se cancela.
-  ///
-  /// [proveedorNuncaCumplio] (default false): marca que la cancelación es
-  /// porque el proveedor de paquetería nunca cumplió (no que el cliente se
-  /// arrepintió) — solo afecta el evento de tracking que se registra.
+  /// Cancela una guía (Soporte/Administrador). El backend rechaza la
+  /// operación si la guía es de una paquetería que no acepta cancelaciones
+  /// (hoy: Estafeta) o si ya está en un estado final.
   Future<GuiaDto> cancelar(
     String id, {
     String? motivo,
     bool reembolsarCliente = false,
-    bool proveedorNuncaCumplio = false,
   }) async {
     try {
       final respuesta = await _dio.post<Map<String, dynamic>>(
@@ -234,7 +207,6 @@ class GuiasService {
         data: {
           if (motivo != null && motivo.isNotEmpty) 'motivo': motivo,
           'reembolsarCliente': reembolsarCliente,
-          'proveedorNuncaCumplio': proveedorNuncaCumplio,
         },
       );
       return GuiaDto.fromJson(respuesta.data!);
@@ -243,11 +215,6 @@ class GuiasService {
     }
   }
 
-  /// "Solicitar cancelación" desde Mis Guías (el vendedor dueño de la
-  /// guía) — a diferencia de [cancelar] (Soporte/Administrador), esto NO
-  /// cancela nada: solo deja un aviso en el historial de la guía para que
-  /// Soporte lo vea y decida (mismo patrón que "Solicitar factura" — ver
-  /// GuiasController.SolicitarCancelacion).
   Future<GuiaDto> solicitarCancelacion(String id, {String? motivo}) async {
     try {
       final respuesta = await _dio.post<Map<String, dynamic>>(
@@ -260,10 +227,22 @@ class GuiasService {
     }
   }
 
-  /// Descarga el PDF de la guía ya generada (ver GuiasController.ObtenerPdf).
-  /// Se trae completo a memoria en vez de guardarlo en disco aquí mismo: la
-  /// pantalla que lo llama decide qué hacer con los bytes (mostrarlo con
-  /// PdfPreview, que además ya trae sus propios botones de imprimir/compartir).
+  /// Solicita recolección a domicilio para una guía ya generada. El backend
+  /// crea un ticket de categoría "Solicitud de recolección" que Soporte
+  /// atiende agendando con la paquetería real (Estafeta, DHL, FedEx...).
+  /// Ver ServicioSolicitudRecoleccion en el backend para el flujo completo.
+  ///
+  /// Devuelve el TicketDto del ticket creado (o lanza ApiException si el
+  /// backend rechaza: guía Entregada/Cancelada, o ya hay ticket activo).
+  Future<TicketDto> solicitarRecoleccion(String guiaId) async {
+    try {
+      final respuesta = await _dio.post<Map<String, dynamic>>('/guias/$guiaId/solicitar-recoleccion');
+      return TicketDto.fromJson(respuesta.data!);
+    } on DioException catch (e) {
+      throw mapearErrorDio(e);
+    }
+  }
+
   Future<Uint8List> descargarPdf(String id) async {
     try {
       final respuesta = await _dio.get<List<int>>(
@@ -271,6 +250,21 @@ class GuiasService {
         options: Options(responseType: ResponseType.bytes),
       );
       return Uint8List.fromList(respuesta.data!);
+    } on DioException catch (e) {
+      throw mapearErrorDio(e);
+    }
+  }
+
+  Future<List<GuiaDto>> listarMiEquipo({DateTime? desde, DateTime? hasta}) async {
+    try {
+      final respuesta = await _dio.get<List<dynamic>>(
+        '/guias/mi-equipo',
+        queryParameters: {
+          if (desde != null) 'desde': desde.toIso8601String(),
+          if (hasta != null) 'hasta': hasta.toIso8601String(),
+        },
+      );
+      return respuesta.data!.map((e) => GuiaDto.fromJson(e as Map<String, dynamic>)).toList();
     } on DioException catch (e) {
       throw mapearErrorDio(e);
     }

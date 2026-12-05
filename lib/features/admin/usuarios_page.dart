@@ -254,6 +254,20 @@ class _UsuariosPageState extends ConsumerState<UsuariosPage> {
     }
   }
 
+  /// Complementa al checkbox del alta (ver Usuario.PuedeGuiasMasivas) —
+  /// ver [_alternarCorporativo]. Aplica a Vendedor y Agente.
+  Future<void> _alternarPuedeGuiasMasivas(UsuarioDto usuario) async {
+    setState(() => _procesando.add(usuario.id));
+    try {
+      await ref.read(usuariosServiceProvider).establecerPuedeGuiasMasivas(usuario.id, !usuario.puedeGuiasMasivas);
+      await _cargar();
+    } on ApiException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.mensaje)));
+    } finally {
+      if (mounted) setState(() => _procesando.remove(usuario.id));
+    }
+  }
+
   Future<void> _cambiarEstado(UsuarioDto usuario) async {
     setState(() => _procesando.add(usuario.id));
     try {
@@ -519,6 +533,16 @@ class _UsuariosPageState extends ConsumerState<UsuariosPage> {
                       const SizedBox(height: 4),
                       const Chip(label: Text('Puede dar de alta'), visualDensity: VisualDensity.compact),
                     ],
+                    if ((usuario.rol == RolUsuario.vendedor || usuario.rol == RolUsuario.agente) &&
+                        usuario.puedeGuiasMasivas) ...[
+                      const SizedBox(height: 4),
+                      Chip(
+                        label: const Text('Guías masivas'),
+                        backgroundColor: Colors.blue.withValues(alpha: 0.15),
+                        labelStyle: const TextStyle(color: Colors.blue),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ],
                     if (!usuario.emailConfirmado) ...[
                       const SizedBox(height: 4),
                       Chip(
@@ -608,6 +632,17 @@ class _UsuariosPageState extends ConsumerState<UsuariosPage> {
                       icon: const Icon(Icons.person_add_alt_1_outlined, size: 18),
                       label: Text(
                         usuario.puedeRegistrarUsuarios ? 'Quitar alta de usuarios' : 'Permitir alta de usuarios',
+                      ),
+                    ),
+                  ],
+                  // Guías masivas aplica a Vendedor Y Agente (2026-10-02).
+                  if (usuario.rol == RolUsuario.vendedor || usuario.rol == RolUsuario.agente) ...[
+                    const SizedBox(width: 8),
+                    TextButton.icon(
+                      onPressed: procesando ? null : () => _alternarPuedeGuiasMasivas(usuario),
+                      icon: const Icon(Icons.upload_file_outlined, size: 18),
+                      label: Text(
+                        usuario.puedeGuiasMasivas ? 'Quitar guías masivas' : 'Permitir guías masivas',
                       ),
                     ),
                   ],

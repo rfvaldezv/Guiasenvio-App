@@ -10,8 +10,8 @@ import '../../services/segmentos_comerciales_service.dart';
 /// Pantalla exclusiva de Administrador: catálogo administrable de segmentos
 /// comerciales (ver SegmentoComercial en el backend) — reemplaza al viejo
 /// enum Segmento fijo en código. Dar de alta un segmento nuevo (o ajustar
-/// nombre/orden, o desactivar uno que ya no se use) ya no requiere tocar
-/// código ni volver a publicar la app.
+/// nombre/orden/% de margen, o desactivar uno que ya no se use) ya no requiere
+/// tocar código ni volver a publicar la app.
 class SegmentosComercialesPage extends ConsumerWidget {
   const SegmentosComercialesPage({super.key});
 
@@ -40,8 +40,9 @@ class SegmentosComercialesPage extends ConsumerWidget {
                   padding: EdgeInsets.only(bottom: 12),
                   child: Text(
                     'Este catálogo es lo que ve el vendedor al dar de alta un cliente, y lo que se usa para '
-                    'armar tarifarios por segmento en el Cotizador. El código y el esquema de liquidación de '
-                    'un segmento ya no se pueden cambiar después de creado; el nombre y el orden sí.',
+                    'definir el % de margen sobre el costo de cada envío (o el override por cliente). '
+                    'El código y el esquema de liquidación de un segmento ya no se pueden cambiar después de '
+                    'creado; el nombre, el orden y el % de margen sí.',
                   ),
                 ),
                 if (ordenados.isEmpty)
@@ -88,6 +89,21 @@ class SegmentosComercialesPage extends ConsumerWidget {
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     Chip(label: Text(segmento.esquemaLiquidacion.etiqueta), visualDensity: VisualDensity.compact),
+                    const SizedBox(height: 4),
+                    Chip(
+                      label: Text(segmento.porcentajeMargen != null
+                          ? 'Margen: ${segmento.porcentajeMargen!.toStringAsFixed(2)}%'
+                          : 'Sin margen'),
+                      backgroundColor: (segmento.porcentajeMargen != null
+                              ? Colors.blue
+                              : Theme.of(context).colorScheme.error)
+                          .withValues(alpha: 0.15),
+                      labelStyle: TextStyle(
+                          color: segmento.porcentajeMargen != null
+                              ? Colors.blue.shade900
+                              : Theme.of(context).colorScheme.error),
+                      visualDensity: VisualDensity.compact,
+                    ),
                     const SizedBox(height: 4),
                     Chip(
                       label: Text(segmento.activo ? 'Activo' : 'Inactivo'),
@@ -145,6 +161,7 @@ class SegmentosComercialesPage extends ConsumerWidget {
     final codigoController = TextEditingController();
     final nombreController = TextEditingController();
     final ordenController = TextEditingController(text: '0');
+    final porcentajeMargenController = TextEditingController();
     TipoPagoCliente esquemaLiquidacion = TipoPagoCliente.pagoInmediato;
     bool guardando = false;
     String? error;
@@ -206,6 +223,23 @@ class SegmentosComercialesPage extends ConsumerWidget {
                     ),
                     validator: (v) => int.tryParse(v?.trim() ?? '') == null ? 'Debe ser un número entero.' : null,
                   ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: porcentajeMargenController,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(
+                      labelText: 'Porcentaje de margen (%)',
+                      helperText: 'Sobre el costo. Ej: 55 = precio = costo × 1.55. Vacío = sin margen.',
+                      helperMaxLines: 2,
+                    ),
+                    validator: (v) {
+                      final valor = v?.trim() ?? '';
+                      if (valor.isEmpty) return null;
+                      final num = double.tryParse(valor);
+                      if (num == null || num < 0) return 'Debe ser un número ≥ 0.';
+                      return null;
+                    },
+                  ),
                 ],
               ),
             ),
@@ -231,6 +265,9 @@ class SegmentosComercialesPage extends ConsumerWidget {
                                 nombre: nombreController.text.trim(),
                                 esquemaLiquidacion: esquemaLiquidacion,
                                 orden: int.parse(ordenController.text.trim()),
+                                porcentajeMargen: porcentajeMargenController.text.trim().isEmpty
+                                    ? null
+                                    : double.parse(porcentajeMargenController.text.trim()),
                               ),
                             );
                         if (dialogContext.mounted) Navigator.of(dialogContext).pop(true);
@@ -253,6 +290,7 @@ class SegmentosComercialesPage extends ConsumerWidget {
     codigoController.dispose();
     nombreController.dispose();
     ordenController.dispose();
+    porcentajeMargenController.dispose();
 
     if (creado == true) {
       ref.invalidate(segmentosComercialesProvider);
@@ -266,6 +304,9 @@ class SegmentosComercialesPage extends ConsumerWidget {
     final formKey = GlobalKey<FormState>();
     final nombreController = TextEditingController(text: segmento.nombre);
     final ordenController = TextEditingController(text: segmento.orden.toString());
+    final porcentajeMargenController = TextEditingController(
+      text: segmento.porcentajeMargen?.toString() ?? '',
+    );
     bool guardando = false;
     String? error;
 
@@ -294,6 +335,22 @@ class SegmentosComercialesPage extends ConsumerWidget {
                   decoration: const InputDecoration(labelText: 'Orden'),
                   validator: (v) => int.tryParse(v?.trim() ?? '') == null ? 'Debe ser un número entero.' : null,
                 ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: porcentajeMargenController,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(
+                    labelText: 'Porcentaje de margen (%)',
+                    helperText: 'Sobre el costo. Vacío = sin margen.',
+                  ),
+                  validator: (v) {
+                    final valor = v?.trim() ?? '';
+                    if (valor.isEmpty) return null;
+                    final num = double.tryParse(valor);
+                    if (num == null || num < 0) return 'Debe ser un número ≥ 0.';
+                    return null;
+                  },
+                ),
               ],
             ),
           ),
@@ -317,6 +374,9 @@ class SegmentosComercialesPage extends ConsumerWidget {
                               ActualizarSegmentoComercialRequest(
                                 nombre: nombreController.text.trim(),
                                 orden: int.parse(ordenController.text.trim()),
+                                porcentajeMargen: porcentajeMargenController.text.trim().isEmpty
+                                    ? null
+                                    : double.parse(porcentajeMargenController.text.trim()),
                               ),
                             );
                         if (dialogContext.mounted) Navigator.of(dialogContext).pop(true);
@@ -338,6 +398,7 @@ class SegmentosComercialesPage extends ConsumerWidget {
 
     nombreController.dispose();
     ordenController.dispose();
+    porcentajeMargenController.dispose();
 
     if (actualizado == true) {
       ref.invalidate(segmentosComercialesProvider);

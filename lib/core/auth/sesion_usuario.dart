@@ -6,14 +6,17 @@ class SesionUsuario {
   const SesionUsuario({
     required this.usuarioId,
     required this.nombre,
+    required this.email,
     required this.rol,
     this.usuarioAgrupadorId,
     this.permisosAdministrativos = const [],
     this.puedeRegistrarUsuarios = false,
+    this.puedeGuiasMasivas = false,
   });
 
   final String usuarioId;
   final String nombre;
+  final String email;
   final RolUsuario rol;
 
   /// Vendedor al que este usuario está ligado — null si no aplica (Vendedor
@@ -40,8 +43,15 @@ class SesionUsuario {
   /// se refleja hasta que vuelva a iniciar sesión.
   final bool puedeRegistrarUsuarios;
 
-  bool get esAdministrador => rol == RolUsuario.administrador;
+  /// Solo tiene sentido cuando [rol] es Vendedor o Agente — si puede usar
+  /// la funcionalidad de "Guías masivas" (ver Usuario.PuedeGuiasMasivas).
+  /// Igual que [puedeRegistrarUsuarios], solo viaja en el login: si un
+  /// Administrador se lo cambia mientras la sesión sigue abierta, no se
+  /// refleja hasta que vuelva a iniciar sesión.
+  final bool puedeGuiasMasivas;
 
+  bool get esAdministrador => rol == RolUsuario.administrador;
+  
   /// Rol Mostrador: usuario auto-registrado desde el login, sin vendedor
   /// ligado — cotiza con el tarifario de mostrador del proveedor. Ya no se
   /// asigna a cuentas nuevas (ver [esAgente], su reemplazo); se conserva

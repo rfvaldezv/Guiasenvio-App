@@ -24,35 +24,42 @@ const _enlacesBase = [
   _EnlaceNav('/guias', 'Mis guías', Icons.local_shipping_outlined),
 ];
 
-// Solo Vendedor puede dar de alta usuarios ligados a sí mismo (ver
-// UsuariosController.RegistrarEnMiGrupo) — ni Mostrador (no tiene grupo
-// propio) ni Administrador (usa Registrar directo) necesitan esta pantalla.
-// "Mi dashboard" va primero: es la nueva pantalla de aterrizaje con
-// gráficas/semáforos del negocio completo (él + su equipo de Agentes) — ver
-// DashboardsController.Vendedor. "Mi equipo" solo se muestra si el
-// Administrador le habilitó el permiso (ver SesionUsuario.puedeRegistrarUsuarios
-// / Usuario.PuedeRegistrarUsuarios) — por default todo Vendedor nace sin él.
-// "Clientes" (ver ClientesPage): promueve a pantalla propia la edición de
-// datos que antes solo vivía dentro del Cotizador — para un Vendedor trae
-// sus propios clientes + los de todo su equipo ("hacia abajo", ver
-// ClientesController.ListarMiEquipo), a petición del negocio.
+// Solo Vendedor puede dar de alta usuarios ligados a sí mismo — ni
+// Mostrador ni Administrador necesitan esta pantalla.
+//
+// "Mis facturas" (2026-10-02): facturas propias (o del equipo, con toggle).
+// "Mis cancelaciones" (2026-10-02): unificado con el resto de la app.
+// "SLA" (2026-10-03): dashboard de SLA con scope piramidal.
+// "Reportes" (2026-10-02): al final del menú.
 List<_EnlaceNav> _enlacesVendedor(SesionUsuario sesion) => [
       const _EnlaceNav('/vendedor/dashboard', 'Mi dashboard', Icons.dashboard_outlined),
       ..._enlacesBase,
+      const _EnlaceNav('/mis-facturas', 'Mis facturas', Icons.receipt_long_outlined),
+      const _EnlaceNav('/tickets', 'Mis tickets', Icons.confirmation_number_outlined),
+      const _EnlaceNav('/cancelaciones', 'Mis cancelaciones', Icons.cancel_outlined),
       const _EnlaceNav('/clientes', 'Clientes', Icons.people_outline),
+      if (sesion.puedeGuiasMasivas)
+        const _EnlaceNav('/admin/guias-masivas', 'Guías masivas', Icons.upload_file_outlined),
       if (sesion.puedeRegistrarUsuarios)
         const _EnlaceNav('/equipo', 'Mi equipo', Icons.groups_outlined),
+      const _EnlaceNav('/sla', 'SLA', Icons.speed_outlined),
+      const _EnlaceNav('/admin/reportes', 'Reportes', Icons.bar_chart_outlined),
     ];
 
 // Agente y Mostrador comparten el mismo dashboard de autoservicio ("Mi
-// dashboard") — ver DashboardsController.MiDashboard. "Clientes" aquí solo
-// trae los suyos propios (ver ClientesPage/ClientesController.ListarPorVendedor
-// con su propio id) — a diferencia de Vendedor, sin equipo que agregar.
-const _enlacesAgenteMostrador = [
-  _EnlaceNav('/mi-dashboard', 'Mi dashboard', Icons.dashboard_outlined),
-  ..._enlacesBase,
-  _EnlaceNav('/clientes', 'Clientes', Icons.people_outline),
-];
+// dashboard"). También ven "SLA" y "Reportes" (su scope es solo el suyo).
+List<_EnlaceNav> _enlacesAgenteMostrador(SesionUsuario sesion) => [
+      const _EnlaceNav('/mi-dashboard', 'Mi dashboard', Icons.dashboard_outlined),
+      ..._enlacesBase,
+      const _EnlaceNav('/mis-facturas', 'Mis facturas', Icons.receipt_long_outlined),
+      const _EnlaceNav('/tickets', 'Mis tickets', Icons.confirmation_number_outlined),
+      const _EnlaceNav('/cancelaciones', 'Mis cancelaciones', Icons.cancel_outlined),
+      const _EnlaceNav('/clientes', 'Clientes', Icons.people_outline),
+      if (sesion.puedeGuiasMasivas)
+        const _EnlaceNav('/admin/guias-masivas', 'Guías masivas', Icons.upload_file_outlined),
+      const _EnlaceNav('/sla', 'SLA', Icons.speed_outlined),
+      const _EnlaceNav('/admin/reportes', 'Reportes', Icons.bar_chart_outlined),
+    ];
 
 // Los invitados usan la cuenta reservada Invitado, COMPARTIDA por cualquier
 // persona que entre así: mostrarles "Mis cotizaciones"/"Mis guías" mezclaría
@@ -62,21 +69,17 @@ const _enlacesInvitado = [
   _EnlaceNav('/cotizador', 'Cotizador', Icons.calculate_outlined),
 ];
 
-// Rol Soporte: sin Cotizador/Mis guías propias (no es un vendedor) — solo su
-// propio panel de "cualquier guía". También se le muestra a Administrador
-// (ver AppScaffold.build), como una sección aparte de "Administración".
+// Rol Soporte: sin Cotizador/Mis guías propias — solo su panel + "SLA" +
+// "Tickets de soporte".
 const _enlacesSoporte = [
   _EnlaceNav('/soporte/guias', 'Soporte de guías', Icons.support_agent_outlined),
+  _EnlaceNav('/soporte/tickets', 'Tickets de soporte', Icons.confirmation_number_outlined),
+  _EnlaceNav('/sla', 'SLA', Icons.speed_outlined),
 ];
 
-// Bandeja centralizada de cancelaciones (solicitudes pendientes + historial
-// de guías/facturas ya canceladas, ver CancelacionesPage) — sección PROPIA
-// del Drawer, no anidada dentro de "Soporte" ni "Administración", por pedido
-// explícito del usuario 2026-09-14: antes las solicitudes quedaban
-// escondidas como una pestaña más de "Soporte de guías". Mismo criterio de
-// visibilidad que _enlacesSoporte (Soporte y Administrador).
+// Bandeja centralizada de cancelaciones — sección PROPIA del Drawer.
 const _enlacesCancelaciones = [
-  _EnlaceNav('/cancelaciones', 'Cancelaciones', Icons.cancel_outlined),
+  _EnlaceNav('/cancelaciones', 'Mis cancelaciones', Icons.cancel_outlined),
 ];
 
 const _enlacesAdmin = [
@@ -84,22 +87,11 @@ const _enlacesAdmin = [
   _EnlaceNav('/admin/empresa', 'Datos de la empresa', Icons.business_outlined),
   _EnlaceNav('/admin/usuarios', 'Usuarios', Icons.person_add_alt_1_outlined),
   _EnlaceNav('/admin/vendedores', 'Vendedores', Icons.groups_outlined),
-  // Catálogo administrable de segmentos comerciales (ver SegmentoComercial
-  // en el backend) — reemplaza al viejo enum Segmento fijo en código.
   _EnlaceNav('/admin/segmentos-comerciales', 'Segmentos comerciales', Icons.sell_outlined),
-  // A diferencia del resto de esta lista, ClientesPage elige por su cuenta
-  // qué mostrarle a Administrador (selector de vendedor primero — ver
-  // ClientesPage._ClientesAdmin) en vez de una pantalla de administración
-  // dedicada: la lista completa de clientes de toda la plataforma sin
-  // acotar sería inmanejable.
   _EnlaceNav('/clientes', 'Clientes', Icons.people_outline),
   _EnlaceNav('/admin/proveedores', 'Proveedores', Icons.local_shipping),
-  _EnlaceNav('/admin/tarifarios', 'Tarifarios', Icons.price_change_outlined),
-  // Matrices de costos por cuenta, zonas y recargos por paquetería (ver
-  // Cuenta.ModoCosteo en el backend).
   _EnlaceNav('/admin/costeo', 'Matrices de costos', Icons.grid_on_outlined),
   _EnlaceNav('/admin/guias-masivas', 'Guías masivas', Icons.upload_file_outlined),
-  // Guías generadas fuera de la app (ver HistoricoGuiasPage).
   _EnlaceNav('/admin/historico-guias', 'Importar histórico', Icons.history_edu_outlined),
   _EnlaceNav('/admin/comisiones', 'Comisiones', Icons.percent),
   _EnlaceNav('/admin/facturas', 'Facturación', Icons.receipt_long_outlined),
@@ -109,18 +101,11 @@ const _enlacesAdmin = [
   _EnlaceNav('/admin/llaves-api', 'Llaves API', Icons.vpn_key_outlined),
 ];
 
-// Panel de Reportes (Administrador): comisiones consolidado, cartera de
-// clientes, guías con filtros y tarifarios en riesgo — sección propia en el
-// Drawer, separada de las pantallas de administración (que son de captura,
-// no de consulta).
 const _enlacesReportes = [
   _EnlaceNav('/admin/reportes', 'Reportes', Icons.bar_chart_outlined),
 ];
 
-/// Los tres módulos delegables a un Usuario Administrativo (ver
-/// PermisoAdministrativo) — filtrados por cachucha: un Administrador los ve
-/// todos (tienePermiso es siempre true para él, ver SesionUsuario), un
-/// Administrativo solo los que tiene asignados.
+/// Los tres módulos delegables a un Usuario Administrativo — filtrados por cachucha.
 List<_EnlaceNav> _enlacesModulosDelegados(SesionUsuario sesion) => [
       if (sesion.tienePermiso(PermisoAdministrativo.proveedoresGasto))
         const _EnlaceNav('/admin-delegado/proveedores-gasto', 'Proveedores de gasto', Icons.local_shipping_outlined),
@@ -130,10 +115,7 @@ List<_EnlaceNav> _enlacesModulosDelegados(SesionUsuario sesion) => [
         const _EnlaceNav('/admin-delegado/cobranza', 'Cobranza', Icons.request_quote_outlined),
     ];
 
-/// Shell de navegación compartido por todas las pantallas autenticadas
-/// (equivalente a AppLayout.tsx): AppBar con el nombre del usuario y botón
-/// de cerrar sesión, y un menú lateral con las secciones de Vendedor y,
-/// solo si el rol es Administrador, las de Administración.
+/// Shell de navegación compartido por todas las pantallas autenticadas.
 class AppScaffold extends ConsumerWidget {
   const AppScaffold({required this.child, required this.rutaActual, super.key});
 
@@ -143,20 +125,13 @@ class AppScaffold extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final sesion = ref.watch(authControllerProvider).valueOrNull;
-    // Invitado (cuenta compartida) solo ve el Cotizador; Vendedor ve además
-    // "Mi equipo" (y "Mi dashboard" del negocio completo, él + su equipo);
-    // Agente/Mostrador ven su propio "Mi dashboard" de autoservicio;
-    // Administrativo ve solo los módulos para los que tiene cachucha (sin
-    // Cotizador/guías propias, no es un vendedor); Administrador ve la base
-    // de 3 pantallas (además de las de administración —con su propio
-    // "Dashboard" global— agregadas más abajo, en el propio Drawer).
     final enlacesBase = switch (sesion) {
       null => _enlacesBase,
       _ when sesion.esInvitado => _enlacesInvitado,
       _ when sesion.esSoporte => [..._enlacesSoporte, ..._enlacesCancelaciones],
       _ when sesion.esAdministrativo => _enlacesModulosDelegados(sesion),
       _ when sesion.rol == RolUsuario.vendedor => _enlacesVendedor(sesion),
-      _ when sesion.esAgente || sesion.esMostrador => _enlacesAgenteMostrador,
+      _ when sesion.esAgente || sesion.esMostrador => _enlacesAgenteMostrador(sesion),
       _ => _enlacesBase,
     };
     final enlaces = sesion?.esAdministrador == true
@@ -185,10 +160,6 @@ class AppScaffold extends ConsumerWidget {
               padding: const EdgeInsets.symmetric(horizontal: 8),
               child: Center(child: Text(sesion.nombre, style: const TextStyle(color: Colors.white))),
             ),
-          // Invitado es una cuenta compartida (ver ObtenerOCrearUsuarioInvitadoCommand
-          // en el backend) sin dueño real — no tiene sentido que edite "su"
-          // perfil ni cambie "su" contraseña, así que ni se le muestra el
-          // botón (el router igual la rebota si teclea /perfil a mano).
           if (sesion != null && !sesion.esInvitado)
             IconButton(
               tooltip: 'Mi perfil',
@@ -223,11 +194,20 @@ class AppScaffold extends ConsumerWidget {
                         ),
                       ],
                     ),
-                    if (sesion != null)
+                    if (sesion != null) ...[
+                      const SizedBox(height: 8),
                       Text(
                         '${sesion.nombre} · ${sesion.rol.etiqueta}',
                         style: const TextStyle(color: Colors.white70),
+                        overflow: TextOverflow.ellipsis,
                       ),
+                      const SizedBox(height: 2),
+                      Text(
+                        sesion.email,
+                        style: const TextStyle(color: Colors.white60, fontSize: 12),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -294,3 +274,5 @@ class AppScaffold extends ConsumerWidget {
     );
   }
 }
+
+// ─── FIN DEL ARCHIVO ───

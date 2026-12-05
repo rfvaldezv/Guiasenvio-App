@@ -7,6 +7,10 @@ import '../models/costeo.dart';
 
 /// Datos para importar una matriz de costos nueva (versión nueva de la
 /// cuenta). El CSV va como texto: `kg,zona_1,zona_2,...`.
+///
+/// REGLA 2026-10-06: los montos del CSV se capturan CON IVA incluido. Ya no
+/// existe el toggle "con IVA / sin IVA" — el backend asume que todo viene
+/// con IVA.
 class ImportarMatrizCostoRequest {
   const ImportarMatrizCostoRequest({
     required this.cuentaId,
@@ -15,9 +19,9 @@ class ImportarMatrizCostoRequest {
     this.servicio,
     this.tiempoEntrega,
     this.vigenteDesde,
-    required this.incluyeIva,
     this.porcentajeCombustible = 0,
     this.costoKgAdicional,
+    this.sobreprecioZonaExtendida,
     this.usaZonas,
     required this.contenidoCsv,
   });
@@ -28,11 +32,12 @@ class ImportarMatrizCostoRequest {
   final String? servicio;
   final String? tiempoEntrega;
   final DateTime? vigenteDesde;
-  /// Si la lista ya trae IVA; el IVA que se le quita es el vigente de la
-  /// empresa (Datos de la empresa → IVA), no uno por matriz.
-  final bool incluyeIva;
   final double porcentajeCombustible;
   final double? costoKgAdicional;
+
+  /// NUEVO 2026-10-06: sobreprecio de zona extendida CON IVA incluido.
+  /// Null = no aplica.
+  final double? sobreprecioZonaExtendida;
 
   /// Null = que el backend lo detecte (si todas las zonas cuestan igual, sin zonas).
   final bool? usaZonas;
@@ -45,9 +50,9 @@ class ImportarMatrizCostoRequest {
         'servicio': servicio,
         'tiempoEntrega': tiempoEntrega,
         'vigenteDesde': vigenteDesde?.toUtc().toIso8601String(),
-        'incluyeIva': incluyeIva,
         'porcentajeCombustible': porcentajeCombustible,
         'costoKgAdicional': costoKgAdicional,
+        'sobreprecioZonaExtendida': sobreprecioZonaExtendida,
         'usaZonas': usaZonas,
         'contenidoCsv': contenidoCsv,
       };
@@ -88,6 +93,23 @@ class CosteoService {
   Future<void> cambiarEstadoMatriz(String id, {required bool activa}) async {
     try {
       await _dio.post<void>('/costeo/matrices/$id/estado', data: {'activa': activa});
+    } on DioException catch (e) {
+      throw mapearErrorDio(e);
+    }
+  }
+
+  /// NUEVO 2026-10-06: actualiza SOLO el sobreprecio de zona extendida de
+  /// una matriz existente (sin re-importar CSV).
+  Future<MatrizCostoDto> establecerSobreprecioZonaExtendida(
+    String matrizId,
+    double? sobreprecio,
+  ) async {
+    try {
+      final r = await _dio.post<Map<String, dynamic>>(
+        '/costeo/matrices/$matrizId/sobreprecio-zona-extendida',
+        data: {'sobreprecio': sobreprecio},
+      );
+      return MatrizCostoDto.fromJson(r.data!);
     } on DioException catch (e) {
       throw mapearErrorDio(e);
     }
@@ -135,6 +157,8 @@ class CosteoService {
   }
 
   /// Reemplaza COMPLETOS los recargos de la paquetería. CSV: `cp_desde,cp_hasta,tipo,monto`.
+  /// DEPRECATED 2026-10-06: se conserva por compatibilidad. El nuevo flujo usa
+  /// `MatrizCosto.SobreprecioZonaExtendida` en su lugar.
   Future<List<RecargoCodigoPostalDto>> importarRecargos(String paqueteria, String contenidoCsv) async {
     try {
       final r = await _dio.post<List<dynamic>>(

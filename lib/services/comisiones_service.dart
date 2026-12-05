@@ -98,15 +98,23 @@ class ComisionesService {
     }
   }
 
-  /// Reporte de cierre de periodo: todos los vendedores a la vez — panel de
-  /// Reportes (ver ComisionesController.Consolidado, solo Administrador).
-  Future<ResumenComisionesConsolidadoDto> consolidado(DateTime periodoInicio, DateTime periodoFin) async {
+  /// Reporte de cierre de periodo — panel de Reportes.
+  ///
+  /// Scope piramidal (2026-10-02): [soloMios] controla el scope para roles
+  /// piramidales (Vendedor/Agente/Mostrador). Para Admin/Administrativo/
+  /// Soporte se ignora.
+  Future<ResumenComisionesConsolidadoDto> consolidado(
+    DateTime periodoInicio,
+    DateTime periodoFin, {
+    bool soloMios = false,
+  }) async {
     try {
       final respuesta = await _dio.get<Map<String, dynamic>>(
         '/comisiones/consolidado',
         queryParameters: {
           'periodoInicio': periodoInicio.toIso8601String(),
           'periodoFin': periodoFin.toIso8601String(),
+          if (soloMios) 'soloMios': true,
         },
       );
       return ResumenComisionesConsolidadoDto.fromJson(respuesta.data!);
@@ -126,7 +134,7 @@ class ComisionesService {
 
   Future<ComisionDto> marcarPagada(String id) async {
     try {
-      final respuesta = await _dio.post<Map<String, dynamic>>('/comisiones/$id/pagada');
+      final respuesta = await _dio.post<Map<String, dynamic>>('/comisiones/$id/marcar-pagada');
       return ComisionDto.fromJson(respuesta.data!);
     } on DioException catch (e) {
       throw mapearErrorDio(e);

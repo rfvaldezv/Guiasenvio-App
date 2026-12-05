@@ -1,15 +1,21 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/network/api_exception.dart';
 import '../../core/widgets/error_banner.dart';
 import '../../models/dashboard.dart';
+import '../../models/sla_dashboard.dart';
 import '../../services/dashboards_service.dart';
+import '../../services/sla_service.dart';
 import 'widgets/dashboard_widgets.dart';
 
 /// Dashboard de autoservicio para Agente/Mostrador: su gasto/guías del
 /// periodo, su saldo de cuenta corriente (cuando aplica) y sus cotizaciones
 /// por vencer — ver DashboardsController.MiDashboard.
+///
+/// SLA (2026-10-03): se carga el SLA como "solo míos" (Agente/Mostrador no
+/// tienen equipo debajo) y se muestra un SlaCard resumen. Click → /sla.
 class MiDashboardPage extends ConsumerStatefulWidget {
   const MiDashboardPage({super.key});
 
@@ -22,6 +28,7 @@ class _MiDashboardPageState extends ConsumerState<MiDashboardPage> {
   bool _cargando = true;
   String? _mensajeError;
   MiDashboardDto? _dashboard;
+  SlaDashboardDto? _sla;
 
   @override
   void initState() {
@@ -35,8 +42,18 @@ class _MiDashboardPageState extends ConsumerState<MiDashboardPage> {
       _mensajeError = null;
     });
     try {
-      final dashboard = await ref.read(dashboardsServiceProvider).miDashboard(_periodo);
-      if (mounted) setState(() => _dashboard = dashboard);
+      // Mi dashboard es de Agente/Mostrador: no tienen equipo, así que el
+      // SLA se carga siempre como "solo míos".
+      final resultados = await Future.wait([
+        ref.read(dashboardsServiceProvider).miDashboard(_periodo),
+        ref.read(slaServiceProvider).dashboard(periodo: _periodo, soloMios: true),
+      ]);
+      if (mounted) {
+        setState(() {
+          _dashboard = resultados[0] as MiDashboardDto;
+          _sla = resultados[1] as SlaDashboardDto;
+        });
+      }
     } on ApiException catch (e) {
       if (mounted) setState(() => _mensajeError = e.mensaje);
     } finally {
@@ -72,6 +89,16 @@ class _MiDashboardPageState extends ConsumerState<MiDashboardPage> {
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.outline),
               ),
               const SizedBox(height: 12),
+              // SLA (2026-10-03): resumen — siempre "solo míos".
+              if (_sla != null) ...[
+                SlaCard(
+                  porcentajeIncidencias: _sla!.porcentajeIncidencias,
+                  estandar: _sla!.estandar,
+                  estatus: _sla!.estatus,
+                  onTap: () => context.go('/sla'),
+                ),
+                const SizedBox(height: 16),
+              ],
               AlertasCard(alertas: dashboard.alertas),
               const SizedBox(height: 16),
               Wrap(

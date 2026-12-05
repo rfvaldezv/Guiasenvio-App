@@ -199,6 +199,7 @@ class UsuarioDto {
     required this.telefono,
     required this.esCorporativo,
     this.puedeRegistrarUsuarios = false,
+    this.puedeGuiasMasivas = false,
     required this.emailConfirmado,
     required this.permisosAdministrativos,
     required this.origen,
@@ -238,6 +239,12 @@ class UsuarioDto {
   /// sentido cuando [rol] es Vendedor. Por decisión de negocio nace SIEMPRE
   /// en false; solo un Administrador lo habilita, uno por uno.
   final bool puedeRegistrarUsuarios;
+
+  /// Permiso explícito para que este Vendedor o Agente use la funcionalidad
+  /// de "Guías masivas" (ver Usuario.PuedeGuiasMasivas) — solo tiene
+  /// sentido cuando [rol] es Vendedor o Agente. Por decisión de negocio
+  /// nace SIEMPRE en false; solo un Administrador lo habilita, uno por uno.
+  final bool puedeGuiasMasivas;
 
   /// false solo en una cuenta Mostrador recién auto-registrada desde el
   /// login que todavía no abre su enlace de activación (ver
@@ -310,6 +317,7 @@ class UsuarioDto {
         telefono: json['telefono'] as String?,
         esCorporativo: json['esCorporativo'] as bool? ?? false,
         puedeRegistrarUsuarios: json['puedeRegistrarUsuarios'] as bool? ?? false,
+        puedeGuiasMasivas: json['puedeGuiasMasivas'] as bool? ?? false,
         emailConfirmado: json['emailConfirmado'] as bool? ?? true,
         permisosAdministrativos: (json['permisosAdministrativos'] as List<dynamic>?)
                 ?.map((e) => permisoAdministrativoFromJson(e as String))

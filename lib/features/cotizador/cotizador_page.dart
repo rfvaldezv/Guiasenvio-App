@@ -31,6 +31,10 @@ final _formatoFecha = DateFormat('d MMM y, HH:mm', 'es_MX');
 /// destino, peso/dimensiones → cotizar (no vinculante) → aceptar o rechazar
 /// → si se acepta, capturar remitente/destinatario y generar la guía real →
 /// confirmación con número de guía.
+///
+/// Bloqueo anti-fraude (2026-10-05): un Invitado solo puede cotizar; al
+/// llegar al paso de generar la guía se le muestra una tarjeta invitándolo
+/// a registrarse. El backend también lo bloquea (defensa en profundidad).
 class CotizadorPage extends ConsumerStatefulWidget {
   const CotizadorPage({super.key});
 
@@ -158,6 +162,11 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
   /// null (el backend lo resuelve solo a partir del JWT).
   bool get _esAgente => ref.read(authControllerProvider).valueOrNull?.esAgente == true;
 
+  /// Invitado: solo puede cotizar, no generar guías (política anti-fraude
+  /// 2026-10-05). El backend también lo bloquea, pero la UI ya lo previene
+  /// aquí mostrando una tarjeta de registro en vez del formulario de guía.
+  bool get _esInvitado => ref.read(authControllerProvider).valueOrNull?.esInvitado == true;
+
   /// Segmento comercial que la sesión asume al cotizar/registrar un cliente
   /// nuevo — el cliente final todavía no hace falta en este punto (es un
   /// dato de facturación), así que este valor es solo provisional: el
@@ -165,15 +174,18 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
   /// Mostrador para quien no tiene cuenta), y si el cliente que finalmente
   /// se elige tiene otro segmento, el precio se vuelve a resolver al aceptar
   /// (ver AceptarCotizacionCommand en el backend, que siempre prioriza el
-  /// segmento REAL del cliente). Mostrador (legacy), Agente e Invitado caen
-  /// a L1 Mostrador — el mismo tarifario de "venta sin cuenta" que antes
-  /// cubría a los tres. Un Vendedor usa [_segmentoPorDefectoVendedor] si lo
-  /// tiene configurado (ver Usuario.SegmentoPorDefecto), o L2 Registrado si
-  /// no.
+  /// segmento REAL del cliente). Mostrador (legacy) y Agente caen a L1
+  /// Mostrador. Un Vendedor usa [_segmentoPorDefectoVendedor] si lo tiene
+  /// configurado (ver Usuario.SegmentoPorDefecto), o L2 Registrado si no.
+  ///
+  /// Invitado (2026-10-05): cotiza con L2 Registrado — ve precios de cliente
+  /// registrado típico (en vez del tarifario de "venta sin cuenta"), como
+  /// incentivo a registrarse.
   Segmento get _segmentoParaCotizar {
     final sesion = ref.read(authControllerProvider).valueOrNull;
     if (sesion == null) return SegmentosDeSistema.l2Registrado;
-    if (sesion.esMostrador || sesion.esAgente || sesion.esInvitado) return SegmentosDeSistema.l1Mostrador;
+    if (sesion.esInvitado) return SegmentosDeSistema.l2Registrado;
+    if (sesion.esMostrador || sesion.esAgente) return SegmentosDeSistema.l1Mostrador;
     return _segmentoPorDefectoVendedor ?? SegmentosDeSistema.l2Registrado;
   }
 
@@ -391,8 +403,9 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
       // Más barata primero — ayuda a comparar de un vistazo, pero elegir
       // sigue siendo decisión del vendedor (ver el texto de la pantalla):
       // no se oculta ni resalta como "recomendada" ninguna en particular.
-      final opcionesOrdenadas = [...opciones]..sort((a, b) => a.precio.compareTo(b.precio));
-      setState(() {
+      final opcionesOrdenadas = [...opciones]
+        ..sort((a, b) => a.precioParaMostrar.compareTo(b.precioParaMostrar));
+        setState(() {
         _opciones = opcionesOrdenadas;
         _paso = _PasoCotizador.opciones;
       });
@@ -447,7 +460,9 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
               // ignoran.
               paqueteriaSeleccionada: opcion.paqueteriaReal,
               servicioSeleccionado: opcion.servicio,
-            ),
+              servicioPaqueteriaId: opcion.servicioPaqueteriaId,
+              codigoServicio: opcion.codigoServicio,
+            )
           );
       setState(() {
         _cotizacion = cotizacion;
@@ -748,6 +763,15 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
   }
 
   Future<void> _generarGuia() async {
+    // Bloqueo anti-fraude (2026-10-05): la UI ya previene llegar aquí (ver
+    // build() → _construirTarjetaRegistro), pero por si acaso (deep link,
+    // atrás del navegador, request directo) se vuelve a verificar.
+    if (_esInvitado) {
+      setState(() => _mensajeError =
+          'Los invitados no pueden generar guías. Regístrate para continuar.');
+      return;
+    }
+
     if (!_formKeyGuia.currentState!.validate()) return;
     if (_conflictoCuentaExclusiva) {
       setState(() => _mensajeError =
@@ -849,8 +873,15 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
       );
 
       final guia = await _generarConManejoDe3ds(datosGuia);
-      if (guia == null) return; // Reto de 3DS cancelado por el usuario — ver _generarConManejoDe3ds.
-
+      if (guia == null) {
+        // null puede significar dos cosas:
+        //   a) El usuario canceló el reto 3DS (no se generó nada, puede
+        //      volver a intentar el mismo botón).
+        //   b) El usuario canceló en el diálogo de zona extendida — en ese
+        //      caso _cancelarGeneracionPorZonaExtendida YA rechazó la
+        //      cotización y reinició el flujo (no hay nada más que hacer).
+        return;
+      }
       setState(() {
         _guiaGenerada = guia;
         _paso = _PasoCotizador.confirmada;
@@ -875,13 +906,78 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
   /// segundo requiere3ds) se deja subir tal cual para que lo capture el
   /// try/catch de [_generarGuia].
   ///
+  /// Zona extendida (2026-10-06): si el backend responde 409 con
+  /// requiereConfirmacionExtendida = true, se muestra un diálogo con el
+  /// precio anterior/nuevo/sobreprecio. Si el usuario acepta, se reintenta
+  /// con confirmadoSobreprecioExtendida = true. Si cancela (o cierra el
+  /// diálogo), se rechaza la cotización y se reinicia el flujo completo
+  /// (ver _mostrarAlertaZonaExtendida y _cancelarGeneracionPorZonaExtendida).
+  ///
   /// Regresa `null` si el usuario cierra la pantalla del banco sin terminar
-  /// el reto (no es un error: simplemente no se generó nada todavía y el
-  /// vendedor puede volver a intentar el mismo botón).
+  /// el reto, o si cancela la generación en el diálogo de zona extendida
+  /// (no es un error: simplemente no se generó nada todavía).
   Future<GuiaDto?> _generarConManejoDe3ds(GenerarGuiaRequest datosGuia) async {
     try {
       return await ref.read(guiasServiceProvider).generar(datosGuia);
     } on ApiException catch (e) {
+      // ═══════════════════════════════════════════════════════════════
+      // NUEVO 2026-10-06: ZONA EXTENDIDA → mostrar diálogo y decidir.
+      // ═══════════════════════════════════════════════════════════════
+      if (e.requiereConfirmacionExtendida) {
+        if (!mounted) return null;
+        final continuar = await _mostrarAlertaZonaExtendida(e);
+
+        if (continuar != true) {
+          // Canceló (o cerró el diálogo sin elegir): rechazar + reset.
+          await _cancelarGeneracionPorZonaExtendida();
+          return null;
+        }
+
+        // Aceptó: reintentar con confirmadoSobreprecioExtendida = true.
+        if (!mounted) return null;
+        final datosConfirmados = GenerarGuiaRequest(
+          cotizacionId: datosGuia.cotizacionId,
+          remitenteNombre: datosGuia.remitenteNombre,
+          remitenteDireccion: datosGuia.remitenteDireccion,
+          remitenteTelefono: datosGuia.remitenteTelefono,
+          destinatarioNombre: datosGuia.destinatarioNombre,
+          destinatarioDireccion: datosGuia.destinatarioDireccion,
+          destinatarioTelefono: datosGuia.destinatarioTelefono,
+          remitenteNumeroExterior: datosGuia.remitenteNumeroExterior,
+          remitenteNumeroInterior: datosGuia.remitenteNumeroInterior,
+          remitenteColonia: datosGuia.remitenteColonia,
+          remitenteCiudad: datosGuia.remitenteCiudad,
+          remitenteEstado: datosGuia.remitenteEstado,
+          remitenteEmail: datosGuia.remitenteEmail,
+          destinatarioNumeroExterior: datosGuia.destinatarioNumeroExterior,
+          destinatarioNumeroInterior: datosGuia.destinatarioNumeroInterior,
+          destinatarioColonia: datosGuia.destinatarioColonia,
+          destinatarioCiudad: datosGuia.destinatarioCiudad,
+          destinatarioEstado: datosGuia.destinatarioEstado,
+          destinatarioEmail: datosGuia.destinatarioEmail,
+          contenido: datosGuia.contenido,
+          valorDeclarado: datosGuia.valorDeclarado,
+          solicitarRecoleccion: datosGuia.solicitarRecoleccion,
+          confirmadoSobreprecioExtendida: true,
+        );
+
+        try {
+          return await ref.read(guiasServiceProvider).generar(datosConfirmados);
+        } on ApiException catch (e2) {
+          // Si el segundo intento también pide 3DS, reintentamos por ese lado.
+          if (e2.requiere3ds && e2.challengeUrl != null && e2.cargoId != null) {
+            if (!mounted) return null;
+            final completado = await Desafio3dsWebView.abrir(context, e2.challengeUrl!);
+            if (completado != true || !mounted) return null;
+            return await ref.read(guiasServiceProvider).confirmarPago3ds(datosConfirmados, e2.cargoId!);
+          }
+          rethrow;
+        }
+      }
+
+      // ═══════════════════════════════════════════════════════════════
+      // 3D Secure (comportamiento original intacto).
+      // ═══════════════════════════════════════════════════════════════
       if (!e.requiere3ds || e.challengeUrl == null || e.cargoId == null) rethrow;
       if (!mounted) return null;
 
@@ -889,6 +985,121 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
       if (completado != true || !mounted) return null;
 
       return await ref.read(guiasServiceProvider).confirmarPago3ds(datosGuia, e.cargoId!);
+    }
+  }
+
+  /// Diálogo modal con el detalle del sobreprecio por zona extendida.
+  /// Regresa `true` si el usuario acepta el sobreprecio, `false`/`null` si
+  /// cancela o cierra el diálogo (que se trata como cancelar).
+  ///
+  /// IMPORTANTE (2026-10-06): el backend manda los precios NETOS (sin IVA)
+  /// porque toda la plataforma trabaja internamente sin IVA — el IVA solo se
+  /// suma al mostrar en la UI (mismo criterio que el Cotizador, ver
+  /// CotizarOpcionesQuery → PrecioConIva). Aquí se multiplica por
+  /// (1 + tasaIva) para mostrar los montos con IVA al vendedor, que es como
+  /// ve todos los demás precios en la app.
+  /// Diálogo modal con el detalle del sobreprecio por zona extendida.
+  /// Regresa `true` si el usuario acepta el sobreprecio, `false`/`null` si
+  /// cancela o cierra el diálogo (que se trata como cancelar).
+  ///
+  /// REGLA 2026-10-06: todos los precios (incluido el sobreprecio de zona
+  /// extendida) se manejan CON IVA en toda la plataforma — el backend ya
+  /// manda los montos finales, aquí NO se convierte nada.
+  Future<bool?> _mostrarAlertaZonaExtendida(ApiException e) {
+    final formato = NumberFormat.currency(locale: 'es_MX', symbol: r'$');
+    final precioAnterior = e.precioAnterior != null ? formato.format(e.precioAnterior) : '—';
+    final precioNuevo = e.precioNuevo != null ? formato.format(e.precioNuevo) : '—';
+    final sobreprecio = e.sobreprecio != null ? formato.format(e.sobreprecio) : '—';
+
+    if (!mounted) return Future.value(null);
+    return showDialog<bool>(
+      context: context,
+      barrierDismissible: false, // ← Forzar decisión explícita.
+      builder: (ctx) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(Icons.location_off_outlined, color: Colors.orange),
+            SizedBox(width: 8),
+            Expanded(child: Text('Zona extendida')),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              e.detalleExtendida ??
+                  'Esta ruta requiere un sobreprecio porque el destino está fuera '
+                      'de la zona de cobertura normal de la paquetería.',
+            ),
+            const SizedBox(height: 16),
+            _filaPrecio('Precio anterior', precioAnterior),
+            _filaPrecio('Precio nuevo', precioNuevo, destacado: true),
+            const Divider(height: 20),
+            _filaPrecio('Diferencia', sobreprecio, color: Colors.red[700]),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancelar y empezar de nuevo'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Aceptar sobreprecio'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _filaPrecio(String etiqueta, String valor, {bool destacado = false, Color? color}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(etiqueta),
+          Text(
+            valor,
+            style: TextStyle(
+              fontWeight: destacado ? FontWeight.bold : FontWeight.normal,
+              color: color,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Rechaza la cotización aceptada y reinicia el flujo completo, avisando
+  /// al usuario con un snackbar. Se llama cuando el usuario cancela en el
+  /// diálogo de zona extendida.
+  ///
+  /// NUEVO 2026-10-06.
+  Future<void> _cancelarGeneracionPorZonaExtendida() async {
+    setState(() {
+      _cargandoAccion = true;
+      _mensajeError = null;
+    });
+    try {
+      if (_cotizacion != null) {
+        await ref.read(cotizacionesServiceProvider).rechazar(_cotizacion!.id);
+      }
+    } on ApiException catch (e) {
+      // No bloqueamos el reset por un error al rechazar: informamos pero
+      // seguimos con el reset (es más importante liberar la UI).
+      if (mounted) setState(() => _mensajeError = e.mensaje);
+    } finally {
+      if (mounted) {
+        setState(() => _cargandoAccion = false);
+        _reiniciarFlujo();
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Se canceló la generación. Empieza de nuevo.'),
+          ),
+        );
+      }
     }
   }
 
@@ -940,8 +1151,12 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
   }
 
   /// Lo que se le va a cobrar al cliente: el capturado a mano o el sugerido.
+  ///
+  /// REGLA 2026-10-06: todos los precios de la plataforma se manejan CON
+  /// IVA incluido. Este getter devuelve el total final (con IVA) directo —
+  /// no se multiplica por nada al mostrarlo.
   double get _precioACobrar => _precioManual ?? _cotizacion!.precioCotizado;
-
+  
   @override
   Widget build(BuildContext context) {
     if (_cargandoDatosIniciales) {
@@ -959,7 +1174,12 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
             switch (_paso) {
               _PasoCotizador.formulario => _construirFormularioCotizacion(),
               _PasoCotizador.opciones => _construirOpciones(),
-              _PasoCotizador.formularioGuia => _construirFormularioGuia(),
+              // Invitado: en vez del formulario de guía, se le muestra una
+              // tarjeta invitándolo a registrarse (política anti-fraude
+              // 2026-10-05).
+              _PasoCotizador.formularioGuia => _esInvitado
+                  ? _construirTarjetaRegistro()
+                  : _construirFormularioGuia(),
               _PasoCotizador.confirmada => _construirConfirmacion(),
             },
           ],
@@ -1274,8 +1494,8 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Text(
-                  _formatoMoneda.format(opcion.precio),
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+                  _formatoMoneda.format(opcion.precioParaMostrar),
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
                 ),
                 if (precioReventa != null) ...[
                   const SizedBox(height: 2),
@@ -1308,6 +1528,94 @@ class _CotizadorPageState extends ConsumerState<CotizadorPage> {
         ),
       ),
     );
+  }
+
+  /// Pantalla que ve el Invitado cuando intenta pasar a generar la guía.
+  /// No puede generar (política anti-fraude 2026-10-05) — se le invita a
+  /// registrarse. Al registrarse NO se conserva la cotización: el invitado
+  /// vuelve a cotizar desde cero ya como usuario registrado.
+  Widget _construirTarjetaRegistro() {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Icon(Icons.person_add_alt_1,
+                size: 64, color: Theme.of(context).colorScheme.primary),
+            const SizedBox(height: 16),
+            Text(
+              'Regístrate para generar tu guía',
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'Vimos que te gustó esta opción. Para proteger a todos nuestros '
+              'usuarios y darte un servicio personalizado, necesitamos que te '
+              'registres antes de generar tu guía.',
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Al registrarte podrás cotizar y generar tu guía en un solo flujo.',
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+            ),
+            const SizedBox(height: 24),
+            FilledButton.icon(
+              onPressed: _cargandoAccion ? null : _abrirRegistroInvitado,
+              icon: const Icon(Icons.person_add_alt_1),
+              label: const Text('Registrarme ahora'),
+            ),
+            const SizedBox(height: 8),
+            TextButton(
+              onPressed: _cargandoAccion ? null : _volverAlFormulario,
+              child: const Text('Volver a cotizar'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Abre el flujo de registro para el invitado: cierra sesión y lo manda al
+  /// login para que se registre. La cotización actual NO se conserva — el
+  /// invitado vuelve a cotizar desde cero cuando ya está registrado.
+  Future<void> _abrirRegistroInvitado() async {
+    final confirmar = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Regístrate'),
+        content: const Text(
+          'Te vamos a llevar al inicio de sesión para que crees tu cuenta. '
+          'Una vez registrado podrás cotizar y generar tu guía en un solo flujo.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Ir a registro'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmar != true || !mounted) return;
+
+    // Limpiar el flujo ANTES de cerrar sesión: la cotización actual NO se
+    // conserva (política 2026-10-05). El invitado vuelve a cotizar desde
+    // cero cuando se registre.
+    _reiniciarFlujo();
+
+    // Cerrar sesión → el redirect del router manda al login.
+    await ref.read(authControllerProvider.notifier).cerrarSesion();
   }
 
   Widget _construirFormularioGuia() {

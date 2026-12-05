@@ -15,6 +15,8 @@ import '../../services/usuarios_service.dart';
 import '../pagos/editar_cliente_dialog.dart';
 import '../pagos/gestionar_metodo_pago_page.dart';
 import 'alta_cliente_dialog.dart';
+import '../../models/servicio_paqueteria.dart';
+
 
 /// Pantalla "Clientes" del menú lateral: promueve a pantalla propia la
 /// edición de datos de cliente que antes solo vivía dentro del Cotizador
@@ -346,14 +348,20 @@ class _ListaClientesState extends ConsumerState<_ListaClientes> {
     // para el filtro por segmento y para mostrar el nombre de cada cliente,
     // en vez de un switch fijo por enum.
     final segmentosComerciales = ref.watch(segmentosComercialesProvider).valueOrNull ?? const <SegmentoComercialDto>[];
-    // El endpoint de porcentaje-reventa autoriza solo Vendedor/Administrador
-    // (ver ClientesController.ActualizarPorcentajeReventa) — un
-    // Agente/Mostrador no debe ver la acción, o el tap terminaría en un 403.
     final rol = ref.watch(authControllerProvider).valueOrNull?.rol;
-    final puedeEditarReventa = rol == RolUsuario.vendedor || rol == RolUsuario.administrador;
-    // % de utilidad propio del cliente: cambia lo que se le cobra, por eso
-    // solo Administrador (ver ClientesController.EstablecerPorcentajeMargen).
-    final puedeEditarMargen = rol == RolUsuario.administrador;
+    // Todos los permisos de "acciones avanzadas" sobre un cliente son
+    // exclusivos del Administrador (ver aclaración del usuario 2026-10-01):
+    // cambiar segmento, cuenta exclusiva, % de reventa y % de margen.
+    // Vendedor y Agente solo pueden editar los datos básicos.
+    final esAdmin = rol == RolUsuario.administrador;
+    // Gestionar la tarjeta guardada sí es de Vendedor y Administrador — caso
+    // real: un Vendedor le registra la tarjeta a un cliente suyo que paga con
+    // Openpay. Un Agente NO, porque es otra empresa y el cobro lo maneja aparte.
+    final puedeGestionarTarjeta = rol == RolUsuario.vendedor || rol == RolUsuario.administrador;
+    final puedeCambiarSegmento = esAdmin;
+    final puedeAsignarCuentaExclusiva = esAdmin;
+    final puedeEditarReventa = esAdmin;
+    final puedeEditarMargen = esAdmin;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -435,65 +443,67 @@ class _ListaClientesState extends ConsumerState<_ListaClientes> {
                           if (cliente.rfc != null && cliente.rfc!.isNotEmpty) cliente.rfc!,
                           cliente.email,
                         ].join(' · ')),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (saldo != null) ...[saldo, const SizedBox(width: 4)],
-                            if (!cliente.activo) const Icon(Icons.block, color: Colors.grey),
-                            if (cliente.esquemaLiquidacion == TipoPagoCliente.pagoInmediato)
-                              IconButton(
-                                icon: Icon(
-                                  cliente.tieneTarjetaGuardada ? Icons.credit_card : Icons.credit_card_off_outlined,
-                                  color: cliente.tieneTarjetaGuardada ? Colors.green : Colors.grey,
-                                ),
-                                tooltip: 'Gestionar tarjeta',
-                                onPressed: () => _gestionarTarjeta(cliente),
-                              ),
-                            IconButton(
-                              icon: const Icon(Icons.sync_alt),
-                              tooltip: 'Cambiar segmento',
-                              onPressed: () => _cambiarSegmento(cliente),
-                            ),
-                            IconButton(
-                              icon: Icon(
-                                cliente.cuentaExclusivaId != null ? Icons.link : Icons.link_off,
-                                color: cliente.cuentaExclusivaId != null
-                                    ? Theme.of(context).colorScheme.primary
-                                    : Colors.grey,
-                              ),
-                              tooltip: cliente.cuentaExclusivaId != null
-                                  ? 'Cuenta exclusiva asignada'
-                                  : 'Cuenta exclusiva (ninguna)',
-                              onPressed: () => _asignarCuentaExclusiva(cliente),
-                            ),
-                            if (puedeEditarReventa)
-                              IconButton(
-                                icon: Icon(
-                                  Icons.percent,
-                                  color: cliente.porcentajeReventa != null
-                                      ? Theme.of(context).colorScheme.primary
-                                      : Colors.grey,
-                                ),
-                                tooltip: cliente.porcentajeReventa != null
-                                    ? 'Reventa: ${cliente.porcentajeReventa!.toStringAsFixed(0)}%'
-                                    : 'Porcentaje de reventa (sin capturar)',
-                                onPressed: () => _porcentajeReventa(cliente),
-                              ),
-                            if (puedeEditarMargen)
-                              IconButton(
-                                icon: Icon(
-                                  Icons.trending_up,
-                                  color: cliente.porcentajeMargenPersonalizado != null
-                                      ? Theme.of(context).colorScheme.primary
-                                      : Colors.grey,
-                                ),
-                                tooltip: cliente.porcentajeMargenPersonalizado != null
-                                    ? 'Utilidad propia: ${_formatearPorcentaje(cliente.porcentajeMargenPersonalizado!)}% sobre costo'
-                                    : 'Utilidad propia (usa la de su segmento)',
-                                onPressed: () => _porcentajeMargen(cliente),
-                              ),
-                          ],
-                        ),
+trailing: Row(
+  mainAxisSize: MainAxisSize.min,
+  children: [
+    if (saldo != null) ...[saldo, const SizedBox(width: 4)],
+    if (!cliente.activo) const Icon(Icons.block, color: Colors.grey),
+    if (puedeGestionarTarjeta && cliente.esquemaLiquidacion == TipoPagoCliente.pagoInmediato)
+      IconButton(
+        icon: Icon(
+          cliente.tieneTarjetaGuardada ? Icons.credit_card : Icons.credit_card_off_outlined,
+          color: cliente.tieneTarjetaGuardada ? Colors.green : Colors.grey,
+        ),
+        tooltip: 'Gestionar tarjeta',
+        onPressed: () => _gestionarTarjeta(cliente),
+      ),
+    if (puedeCambiarSegmento)
+      IconButton(
+        icon: const Icon(Icons.sync_alt),
+        tooltip: 'Cambiar segmento',
+        onPressed: () => _cambiarSegmento(cliente),
+      ),
+    if (puedeAsignarCuentaExclusiva)
+      IconButton(
+        icon: Icon(
+          cliente.cuentaExclusivaId != null ? Icons.link : Icons.link_off,
+          color: cliente.cuentaExclusivaId != null
+              ? Theme.of(context).colorScheme.primary
+              : Colors.grey,
+        ),
+        tooltip: cliente.cuentaExclusivaId != null
+            ? 'Cuenta exclusiva asignada'
+            : 'Cuenta exclusiva (ninguna)',
+        onPressed: () => _asignarCuentaExclusiva(cliente),
+      ),
+    if (puedeEditarReventa)
+      IconButton(
+        icon: Icon(
+          Icons.percent,
+          color: cliente.porcentajeReventa != null
+              ? Theme.of(context).colorScheme.primary
+              : Colors.grey,
+        ),
+        tooltip: cliente.porcentajeReventa != null
+            ? 'Reventa: ${cliente.porcentajeReventa!.toStringAsFixed(0)}%'
+            : 'Porcentaje de reventa (sin capturar)',
+        onPressed: () => _porcentajeReventa(cliente),
+      ),
+    if (puedeEditarMargen)
+      IconButton(
+        icon: Icon(
+          Icons.trending_up,
+          color: cliente.porcentajeMargenPersonalizado != null
+              ? Theme.of(context).colorScheme.primary
+              : Colors.grey,
+        ),
+        tooltip: cliente.porcentajeMargenPersonalizado != null
+            ? 'Utilidad propia: ${_formatearPorcentaje(cliente.porcentajeMargenPersonalizado!)}% sobre costo'
+            : 'Utilidad propia (usa la de su segmento)',
+        onPressed: () => _porcentajeMargen(cliente),
+      ),
+  ],
+),
                         onTap: () => _editar(cliente),
                       );
                     },
@@ -618,6 +628,14 @@ class _ListaClientesState extends ConsumerState<_ListaClientes> {
   /// es lo que usa el generador masivo de guías para saber contra qué cuenta
   /// generar las suyas. Primero carga el catálogo de proveedores/cuentas
   /// (para armar el selector), luego muestra el diálogo.
+  /// Liga (o quita) la cuenta exclusiva del cliente — ver
+  /// ClientesService.asignarCuentaExclusiva y ClienteFinal.CuentaExclusivaId
+  /// en el backend.
+  ///
+  /// Servicios permitidos (2026-10-05): cuando el cliente tiene cuenta
+  /// exclusiva, se puede restringir qué servicios de esa cuenta puede usar.
+  ///  - Sin restricción → puede usar todos los servicios de su cuenta.
+  ///  - Con restricción → solo los elegidos.
   Future<void> _asignarCuentaExclusiva(ClienteFinalDto cliente) async {
     List<ProveedorDto> proveedores;
     try {
@@ -627,12 +645,6 @@ class _ListaClientesState extends ConsumerState<_ListaClientes> {
       return;
     }
 
-    // (proveedor, cuenta) aplanado — una fila por cuenta, con su proveedor
-    // dueño a la mano para armar la etiqueta ("Ventromoda — Cuenta cliente
-    // X"). Incluye cuentas inactivas (con una marca) para no "perder" de
-    // vista una ya asignada si se desactivó temporalmente — ver el
-    // comentario en AsignarCuentaExclusivaCommandHandler sobre por qué no se
-    // exige que esté activa.
     final opciones = <(ProveedorDto proveedor, CuentaDto cuenta)>[
       for (final proveedor in proveedores)
         for (final cuenta in proveedor.cuentas) (proveedor, cuenta),
@@ -647,8 +659,48 @@ class _ListaClientesState extends ConsumerState<_ListaClientes> {
     }
 
     String? cuentaIdSeleccionada = cliente.cuentaExclusivaId;
+    // Servicios permitidos actuales del cliente (si tiene cuenta asignada).
+    List<String> serviciosPermitidosActuales = [];
+    List<ServicioPaqueteriaDto> serviciosDisponibles = [];
+    bool cargandoServicios = false;
+    bool serviciosSinRestriccion = true;
     bool guardando = false;
     String? error;
+
+    // Cargar los servicios permitidos actuales del cliente (si tiene cuenta).
+    Future<void> recargarServiciosDelCliente() async {
+      if (cuentaIdSeleccionada == null) {
+        serviciosPermitidosActuales = [];
+        serviciosDisponibles = [];
+        serviciosSinRestriccion = true;
+        return;
+      }
+      // Buscar el proveedor de la cuenta seleccionada.
+      final opcion = opciones.firstWhere(
+        (o) => o.$2.id == cuentaIdSeleccionada,
+        orElse: () => throw StateError('Cuenta no encontrada'),
+      );
+      try {
+        final lista = await ref.read(clientesServiceProvider).listarServiciosDeCuenta(
+              cuentaIdSeleccionada!,
+              opcion.$1.id,
+            );
+        final permitidos = await ref.read(clientesServiceProvider).listarServiciosPermitidos(cliente.id);
+        serviciosDisponibles = lista;
+        // Si la lista de permitidos está vacía → sin restricción (todos).
+        serviciosPermitidosActuales = permitidos;
+        serviciosSinRestriccion = permitidos.isEmpty;
+      } on ApiException {
+        // No es crítico: si falla, se muestran los servicios sin restricción.
+        serviciosDisponibles = [];
+        serviciosPermitidosActuales = [];
+        serviciosSinRestriccion = true;
+      }
+    }
+
+    // Cargar inicialmente (si ya tenía cuenta asignada).
+    await recargarServiciosDelCliente();
+    if (!mounted) return;
 
     final cambio = await showDialog<bool>(
       context: context,
@@ -662,9 +714,8 @@ class _ListaClientesState extends ConsumerState<_ListaClientes> {
               children: [
                 if (error != null) ErrorBanner(mensaje: error!),
                 const Text(
-                  'Si eliges una cuenta, este cliente solo podrá facturarse contra ella — el cotizador seguirá '
-                  'mostrando todas las opciones, pero al aceptar la cotización se rechazará cualquier cuenta '
-                  'distinta a la elegida aquí.',
+                  'Si eliges una cuenta, este cliente solo podrá facturarse contra ella. Además puedes restringir '
+                  'qué servicios de esa cuenta puede usar; si no eliges ninguno, podrá usar todos.',
                 ),
                 const SizedBox(height: 16),
                 DropdownButtonFormField<String?>(
@@ -683,8 +734,80 @@ class _ListaClientesState extends ConsumerState<_ListaClientes> {
                       ),
                     ),
                   ],
-                  onChanged: (valor) => setDialogState(() => cuentaIdSeleccionada = valor),
+                  onChanged: (valor) async {
+                    setDialogState(() {
+                      cuentaIdSeleccionada = valor;
+                      cargandoServicios = valor != null;
+                    });
+                    if (valor != null) {
+                      await recargarServiciosDelCliente();
+                      if (dialogContext.mounted) {
+                        setDialogState(() => cargandoServicios = false);
+                      }
+                    }
+                  },
                 ),
+                // Sección de servicios permitidos (solo si hay cuenta asignada).
+                if (cuentaIdSeleccionada != null) ...[
+                  const SizedBox(height: 20),
+                  const Divider(),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Servicios permitidos',
+                    style: Theme.of(dialogContext).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    serviciosSinRestriccion
+                        ? 'Sin restricción — este cliente puede usar todos los servicios de la cuenta.'
+                        : 'Solo los marcados abajo.',
+                    style: Theme.of(dialogContext).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 8),
+                  if (cargandoServicios)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 16),
+                      child: Center(child: CircularProgressIndicator()),
+                    )
+                  else if (serviciosDisponibles.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 8),
+                      child: Text('Esta cuenta no tiene servicios habilitados.'),
+                    )
+                  else ...[
+                    CheckboxListTile(
+                      value: serviciosSinRestriccion,
+                      onChanged: (valor) => setDialogState(() {
+                        serviciosSinRestriccion = valor ?? true;
+                        if (serviciosSinRestriccion) {
+                          serviciosPermitidosActuales = [];
+                        }
+                      }),
+                      controlAffinity: ListTileControlAffinity.leading,
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Sin restricción (todos)'),
+                    ),
+                    if (!serviciosSinRestriccion)
+                      for (final servicio in serviciosDisponibles)
+                        CheckboxListTile(
+                          value: serviciosPermitidosActuales.contains(servicio.id),
+                          onChanged: (valor) => setDialogState(() {
+                            if (valor == true) {
+                              if (!serviciosPermitidosActuales.contains(servicio.id)) {
+                                serviciosPermitidosActuales.add(servicio.id);
+                              }
+                            } else {
+                              serviciosPermitidosActuales.remove(servicio.id);
+                            }
+                          }),
+                          controlAffinity: ListTileControlAffinity.leading,
+                          contentPadding: EdgeInsets.zero,
+                          dense: true,
+                          title: Text(servicio.nombre),
+                          subtitle: Text(servicio.codigo, style: const TextStyle(fontSize: 11)),
+                        ),
+                  ],
+                ],
               ],
             ),
           ),
@@ -702,10 +825,18 @@ class _ListaClientesState extends ConsumerState<_ListaClientes> {
                         error = null;
                       });
                       try {
+                        // 1. Guardar la cuenta exclusiva.
                         await ref.read(clientesServiceProvider).asignarCuentaExclusiva(
                               cliente.id,
                               cuentaId: cuentaIdSeleccionada,
                             );
+                        // 2. Guardar los servicios permitidos (solo si hay cuenta).
+                        if (cuentaIdSeleccionada != null) {
+                          await ref.read(clientesServiceProvider).establecerServiciosPermitidos(
+                                cliente.id,
+                                servicioIds: serviciosSinRestriccion ? [] : serviciosPermitidosActuales,
+                              );
+                        }
                         if (dialogContext.mounted) Navigator.of(dialogContext).pop(true);
                       } on ApiException catch (e) {
                         setDialogState(() {
@@ -732,7 +863,7 @@ class _ListaClientesState extends ConsumerState<_ListaClientes> {
       }
     }
   }
-
+  
   /// Fija (o quita) el % de reventa que este cliente aplica sobre lo que se
   /// le cobra, para poder mostrarle su propio precio de reventa y utilidad
   /// desde su app — ver ClientesService.actualizarPorcentajeReventa y

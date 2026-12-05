@@ -11,8 +11,10 @@ import '../../core/widgets/error_banner.dart';
 import '../../models/cliente_final.dart';
 import '../../models/lote_guias.dart';
 import '../../models/proveedor.dart';
+import '../../models/servicio_paqueteria.dart';
 import '../../services/masivos_service.dart';
 import '../../services/proveedores_service.dart';
+import '../../services/servicios_paqueteria_service.dart';
 import '../admin_delegado/cliente_buscador_field.dart';
 import '../clientes/alta_cliente_dialog.dart';
 import 'lote_guias_detalle_page.dart';
@@ -23,6 +25,12 @@ final _moneda = NumberFormat.currency(locale: 'es_MX', symbol: r'$');
 /// (no genera guías): cliente + cuenta (en modo matriz) + Excel con el
 /// layout de masivas → resumen y el mismo Excel con el resultado por
 /// renglón. Ver MasivosController en el backend.
+///
+/// Servicio de paquetería (2026-10-05): cuando la cuenta tiene varios
+/// servicios habilitados (Manuable → 8), aparece un dropdown para elegir
+/// cuál usar. Si la cuenta tiene uno solo, se autoselecciona. El
+/// servicioPaqueteriaId viaja al backend para que genere con ese servicio
+/// puntual.
 class GuiasMasivasPage extends ConsumerStatefulWidget {
   const GuiasMasivasPage({super.key});
 
@@ -41,6 +49,15 @@ class _GuiasMasivasPageState extends ConsumerState<GuiasMasivasPage> {
   String? _error;
   ResultadoCotizacionLoteDto? _resultado;
   List<LoteGuiasDto> _lotes = const [];
+
+  /// Servicios de la cuenta seleccionada (2026-10-05).
+  List<ServicioPaqueteriaDto> _serviciosDeCuenta = const [];
+
+  /// Servicio seleccionado por el usuario (o autoseleccionado si solo hay 1).
+  String? _servicioId;
+
+  /// Indica que se están cargando los servicios de la cuenta.
+  bool _cargandoServicios = false;
 
   @override
   void initState() {
@@ -125,6 +142,7 @@ class _GuiasMasivasPageState extends ConsumerState<GuiasMasivasPage> {
             archivo: _archivo!,
             nombreArchivo: _archivoNombre ?? 'lote.xlsx',
             contenidoPorDefecto: contenido,
+            servicioPaqueteriaId: _servicioId,
           );
       if (!mounted) return;
       setState(() => _resultado = null);
@@ -165,8 +183,49 @@ class _GuiasMasivasPageState extends ConsumerState<GuiasMasivasPage> {
         // Preselecciona la primera cuenta que ya cotiza por matriz.
         _cuentaId = cuentas.where((x) => x.$2.modoCosteo != ModoCosteo.api).map((x) => x.$2.id).firstOrNull;
       });
+      // Cargar servicios de la cuenta preseleccionada (si hay).
+      if (_cuentaId != null) {
+        await _cargarServiciosDeCuenta(_cuentaId!);
+      }
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e.mensaje);
+    }
+  }
+
+  /// Carga los servicios permitidos de una cuenta (2026-10-05).
+  /// Si solo hay 1 → autoselecciona. Si hay varios → el usuario elige.
+  Future<void> _cargarServiciosDeCuenta(String cuentaId) async {
+    setState(() {
+      _cargandoServicios = true;
+      _serviciosDeCuenta = const [];
+      _servicioId = null;
+    });
+    try {
+      // Encontrar el proveedor de esa cuenta para pedir los servicios.
+      final entrada = _cuentas.firstWhere((x) => x.$2.id == cuentaId, orElse: () => throw StateError('Cuenta no encontrada'));
+      final proveedor = entrada.$1;
+
+      // Listar TODOS los servicios del proveedor (incluye deshabilitados),
+      // y filtrar los habilitados.
+      final todos = await ref.read(serviciosPaqueteriaServiceProvider).listarPorProveedor(proveedor.id);
+      final habilitados = todos.where((s) => s.habilitado).toList();
+
+      if (!mounted) return;
+
+      // Autoseleccionar si solo hay 1.
+      setState(() {
+        _serviciosDeCuenta = habilitados;
+        _servicioId = habilitados.length == 1 ? habilitados.first.id : null;
+      });
+    } on ApiException catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = 'No se pudieron cargar los servicios de la cuenta: ${e.mensaje}';
+          _serviciosDeCuenta = const [];
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _cargandoServicios = false);
     }
   }
 
@@ -186,6 +245,11 @@ class _GuiasMasivasPageState extends ConsumerState<GuiasMasivasPage> {
       setState(() => _error = 'Elige cliente, cuenta y el Excel del lote.');
       return;
     }
+    // Validar servicio si la cuenta tiene varios.
+    if (_serviciosDeCuenta.length > 1 && _servicioId == null) {
+      setState(() => _error = 'Elige el servicio de paquetería para el lote.');
+      return;
+    }
     setState(() {
       _procesando = true;
       _error = null;
@@ -197,6 +261,7 @@ class _GuiasMasivasPageState extends ConsumerState<GuiasMasivasPage> {
             cuentaId: _cuentaId!,
             archivo: _archivo!,
             nombreArchivo: _archivoNombre ?? 'lote.xlsx',
+            servicioPaqueteriaId: _servicioId,
           );
       if (mounted) setState(() => _resultado = r);
     } on ApiException catch (e) {
@@ -292,12 +357,80 @@ class _GuiasMasivasPageState extends ConsumerState<GuiasMasivasPage> {
               for (final (p, c) in _cuentas)
                 DropdownMenuItem(value: c.id, child: Text('${p.nombre} — ${c.alias} (${c.modoCosteo.etiqueta})')),
             ],
-            onChanged: (v) => setState(() {
-              _cuentaId = v;
-              _resultado = null;
-            }),
+            onChanged: (v) async {
+              setState(() {
+                _cuentaId = v;
+                _resultado = null;
+              });
+              if (v != null) {
+                await _cargarServiciosDeCuenta(v);
+              }
+            },
           ),
           const SizedBox(height: 12),
+          // Dropdown de servicio (2026-10-05):
+          //  - Si la cuenta tiene 1 solo servicio → se autoselecciona y no se muestra.
+          //  - Si tiene N → dropdown obligatorio.
+          //  - Si está cargando → spinner.
+          if (_cargandoServicios)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 8),
+              child: Row(
+                children: [
+                  SizedBox(height: 16, width: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                  SizedBox(width: 12),
+                  Text('Cargando servicios de la cuenta…'),
+                ],
+              ),
+            )
+          else if (_serviciosDeCuenta.length > 1) ...[
+            DropdownButtonFormField<String>(
+              initialValue: _servicioId,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                labelText: 'Servicio de paquetería',
+                helperText: 'La cuenta tiene varios servicios habilitados. Elige cuál usar.',
+              ),
+              items: [
+                for (final s in _serviciosDeCuenta)
+                  DropdownMenuItem(value: s.id, child: Text(s.nombre)),
+              ],
+              onChanged: (v) => setState(() {
+                _servicioId = v;
+                _resultado = null;
+              }),
+            ),
+            const SizedBox(height: 12),
+          ] else if (_serviciosDeCuenta.length == 1) ...[
+            InputDecorator(
+              decoration: const InputDecoration(
+                labelText: 'Servicio de paquetería',
+                helperText: 'La cuenta tiene un solo servicio habilitado. Se usa automáticamente.',
+              ),
+              child: Text(_serviciosDeCuenta.first.nombre),
+            ),
+            const SizedBox(height: 12),
+          ] else if (_cuentaId != null && !_cargandoServicios) ...[
+            const Card(
+              color: Color(0xFFFFE0B2),
+              child: Padding(
+                padding: EdgeInsets.all(12),
+                child: Row(
+                  children: [
+                    Icon(Icons.warning_amber_outlined, color: Color(0xFF8A4B00)),
+                    SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'La cuenta no tiene servicios habilitados. Ve a /admin/proveedores y sincroniza/habilita alguno.',
+                        style: TextStyle(fontSize: 13),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
           OutlinedButton.icon(
             onPressed: _procesando ? null : _elegirArchivo,
             icon: const Icon(Icons.attach_file),

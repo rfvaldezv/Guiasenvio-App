@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../core/auth/auth_controller.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/widgets/error_banner.dart';
 import '../../models/cliente_final.dart';
@@ -11,8 +12,6 @@ import '../../models/comision.dart';
 import '../../models/guia.dart';
 import '../../models/proveedor.dart';
 import '../../models/reporte_periodo.dart';
-import '../../models/segmento_comercial.dart';
-import '../../models/tarifario.dart';
 import '../../models/usuario.dart';
 import '../../services/clientes_service.dart';
 import '../../services/comisiones_service.dart';
@@ -20,8 +19,6 @@ import '../../services/facturas_service.dart';
 import '../../services/guias_service.dart';
 import '../../services/proveedores_service.dart';
 import '../../services/reportes_service.dart';
-import '../../services/segmentos_comerciales_service.dart';
-import '../../services/tarifarios_service.dart';
 import '../../services/usuarios_service.dart';
 
 final _formatoMoneda = NumberFormat.currency(locale: 'es_MX', symbol: r'$');
@@ -30,11 +27,11 @@ final _formatoFecha = DateFormat('d MMM y', 'es_MX');
 Widget _estadisticaChip(String etiqueta, String valor) =>
     Chip(label: Text('$etiqueta: $valor'), visualDensity: VisualDensity.compact);
 
-/// Pantalla exclusiva de Administrador: los reportes que el negocio necesita
-/// además de las pantallas de captura/consulta puntual que ya existen —
-/// cierre de comisiones de todos los vendedores, cartera de clientes,
-/// detalle/rentabilidad de guías con filtros amplios, y una alerta de
-/// tarifarios mal configurados (ver README, sección de Reportes).
+/// Pantalla de Reportes:
+///  - Administrador: los 5 reportes históricos.
+///  - Vendedor/Agente/Mostrador (2026-10-02): mismo panel, con toggle
+///
+/// Cada tab interna usa el service correspondiente con `soloMios: _soloMios`.
 class ReportesPage extends ConsumerStatefulWidget {
   const ReportesPage({super.key});
 
@@ -43,7 +40,13 @@ class ReportesPage extends ConsumerStatefulWidget {
 }
 
 class _ReportesPageState extends ConsumerState<ReportesPage> with SingleTickerProviderStateMixin {
-  late final _tabController = TabController(length: 5, vsync: this);
+  late final bool _esAdministrador;
+
+  /// Toggle "Solo míos / Todo mi equipo". Solo aplica a roles piramidales
+  /// (Vendedor/Agente/Mostrador). Para Admin se ignora (ven todo).
+  bool _soloMios = false;
+
+  late final TabController _tabController;
 
   bool _cargandoCatalogos = true;
   String? _mensajeError;
@@ -53,6 +56,9 @@ class _ReportesPageState extends ConsumerState<ReportesPage> with SingleTickerPr
   @override
   void initState() {
     super.initState();
+    final sesion = ref.read(authControllerProvider).valueOrNull;
+    _esAdministrador = sesion?.esAdministrador ?? false;
+    _tabController = TabController(length: _esAdministrador ? 5 : 4, vsync: this);
     _cargarCatalogos();
   }
 
@@ -106,6 +112,44 @@ class _ReportesPageState extends ConsumerState<ReportesPage> with SingleTickerPr
     return Scaffold(
       body: Column(
         children: [
+          // Toggle "Solo míos / Todo mi equipo" — solo para roles piramidales.
+          if (!_esAdministrador)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+              child: Card(
+                margin: EdgeInsets.zero,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.filter_alt_outlined, size: 20),
+                      const SizedBox(width: 8),
+                      const Expanded(
+                        child: Text('Ver reportes de:', style: TextStyle(fontWeight: FontWeight.w600)),
+                      ),
+                      SegmentedButton<bool>(
+                        segments: const [
+                          ButtonSegment<bool>(
+                            value: true,
+                            label: Text('Solo míos'),
+                            icon: Icon(Icons.person_outline, size: 18),
+                          ),
+                          ButtonSegment<bool>(
+                            value: false,
+                            label: Text('Todo mi equipo'),
+                            icon: Icon(Icons.groups_outlined, size: 18),
+                          ),
+                        ],
+                        selected: {_soloMios},
+                        onSelectionChanged: (seleccion) {
+                          setState(() => _soloMios = seleccion.first);
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           if (_mensajeError != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
@@ -119,7 +163,6 @@ class _ReportesPageState extends ConsumerState<ReportesPage> with SingleTickerPr
               Tab(text: 'Comisiones'),
               Tab(text: 'Cartera de clientes'),
               Tab(text: 'Guías'),
-              Tab(text: 'Tarifarios en riesgo'),
             ],
           ),
           Expanded(
@@ -128,16 +171,30 @@ class _ReportesPageState extends ConsumerState<ReportesPage> with SingleTickerPr
                 : TabBarView(
                     controller: _tabController,
                     children: [
-                      const _ResumenPeriodoTab(),
-                      _ComisionesConsolidadoTab(nombreVendedor: _nombreVendedor),
-                      _CarteraClientesTab(vendedores: _vendedores, nombreVendedor: _nombreVendedor),
+                      // El ValueKey fuerza rebuild al cambiar el toggle —
+                      // cada tab dispara su carga con el nuevo scope.
+                      _ResumenPeriodoTab(
+                        key: ValueKey('resumen-$_soloMios'),
+                        soloMios: _soloMios,
+                      ),
+                      _ComisionesConsolidadoTab(
+                        key: ValueKey('comisiones-$_soloMios'),
+                        nombreVendedor: _nombreVendedor,
+                        soloMios: _soloMios,
+                      ),
+                      _CarteraClientesTab(
+                        key: ValueKey('cartera-$_soloMios'),
+                        vendedores: _vendedores,
+                        nombreVendedor: _nombreVendedor,
+                        soloMios: _soloMios,
+                        esAdministrador: _esAdministrador,
+                      ),
                       _GuiasReporteTab(
                         vendedores: _vendedores,
                         proveedores: _proveedores,
                         nombreVendedor: _nombreVendedor,
                         nombreProveedor: _nombreProveedor,
                       ),
-                      _TarifariosRiesgoTab(nombreProveedor: _nombreProveedor),
                     ],
                   ),
           ),
@@ -147,16 +204,14 @@ class _ReportesPageState extends ConsumerState<ReportesPage> with SingleTickerPr
   }
 }
 
-/// Reporte administrativo sumarizado por rango de fechas LIBRE, agrupado por
-/// vendedor/cliente/proveedor o como un solo resumen general (ver
-/// ReportesService.periodo/ReportesController) — a diferencia de la pestaña
-/// "Guías" (filtros amplios pero fila por fila, tope de 500), aquí el
-/// backend ya suma todo el periodo completo sin tope y regresa una fila por
-/// grupo. Pedido del usuario 2026-09-14 ("reporte por periodo... para
-/// informes a detalle sumarizados"), con las 3 salidas que pidió: en
-/// pantalla, Excel y PDF.
+// ═══════════════════════════════════════════════════════════════════════
+//  TAB 1 — Resumen por periodo
+// ═══════════════════════════════════════════════════════════════════════
+
 class _ResumenPeriodoTab extends ConsumerStatefulWidget {
-  const _ResumenPeriodoTab();
+  const _ResumenPeriodoTab({super.key, required this.soloMios});
+
+  final bool soloMios;
 
   @override
   ConsumerState<_ResumenPeriodoTab> createState() => _ResumenPeriodoTabState();
@@ -207,6 +262,7 @@ class _ResumenPeriodoTabState extends ConsumerState<_ResumenPeriodoTab> {
             desde: _desde,
             hasta: _hasta,
             agrupacion: _agrupacion,
+            soloMios: widget.soloMios,
           );
       if (mounted) setState(() => _reporte = reporte);
     } on ApiException catch (e) {
@@ -223,6 +279,7 @@ class _ResumenPeriodoTabState extends ConsumerState<_ResumenPeriodoTab> {
             desde: _desde,
             hasta: _hasta,
             agrupacion: _agrupacion,
+            soloMios: widget.soloMios,
           );
       await SharePlus.instance.share(
         ShareParams(
@@ -249,10 +306,8 @@ class _ResumenPeriodoTabState extends ConsumerState<_ResumenPeriodoTab> {
             desde: _desde,
             hasta: _hasta,
             agrupacion: _agrupacion,
+            soloMios: widget.soloMios,
           );
-      // Printing.sharePdf ya abre el diálogo nativo de compartir/guardar/
-      // imprimir — mismo paquete que el resto de los PDFs de esta app (ver
-      // descargar_factura.dart/descargar_estado_cuenta.dart).
       await Printing.sharePdf(
         bytes: bytes,
         filename: 'reporte-${_formatoFecha.format(_desde)}-${_formatoFecha.format(_hasta)}.pdf',
@@ -396,14 +451,19 @@ class _ResumenPeriodoTabState extends ConsumerState<_ResumenPeriodoTab> {
   }
 }
 
-/// Cierre de periodo de comisiones: todos los vendedores a la vez (ver
-/// ComisionesController.Consolidado) — a diferencia de la pantalla
-/// "Comisiones" (vendedor por vendedor), aquí también se puede facturar la
-/// comisión autorizada de cada vendedor sin salir del reporte.
+// ═══════════════════════════════════════════════════════════════════════
+//  TAB 2 — Comisiones
+// ═══════════════════════════════════════════════════════════════════════
+
 class _ComisionesConsolidadoTab extends ConsumerStatefulWidget {
-  const _ComisionesConsolidadoTab({required this.nombreVendedor});
+  const _ComisionesConsolidadoTab({
+    super.key,
+    required this.nombreVendedor,
+    required this.soloMios,
+  });
 
   final String Function(String id) nombreVendedor;
+  final bool soloMios;
 
   @override
   ConsumerState<_ComisionesConsolidadoTab> createState() => _ComisionesConsolidadoTabState();
@@ -429,7 +489,10 @@ class _ComisionesConsolidadoTabState extends ConsumerState<_ComisionesConsolidad
       _mensajeError = null;
     });
     try {
-      final resumen = await ref.read(comisionesServiceProvider).consolidado(_periodoInicio, _periodoFin);
+      final resumen = await ref.read(comisionesServiceProvider).consolidado(
+            _periodoInicio, _periodoFin,
+            soloMios: widget.soloMios,
+          );
       if (mounted) setState(() => _resumen = resumen);
     } on ApiException catch (e) {
       if (mounted) setState(() => _mensajeError = e.mensaje);
@@ -572,14 +635,23 @@ class _ComisionesConsolidadoTabState extends ConsumerState<_ComisionesConsolidad
   }
 }
 
-/// Cartera de clientes: saldo de cuenta corriente vs. límite de crédito, de
-/// cualquier vendedor o de todos — para detectar quién se está acercando a
-/// su tope antes de que truene un cargo (ver ClientesController.Cartera).
+// ═══════════════════════════════════════════════════════════════════════
+//  TAB 3 — Cartera de clientes
+// ═══════════════════════════════════════════════════════════════════════
+
 class _CarteraClientesTab extends ConsumerStatefulWidget {
-  const _CarteraClientesTab({required this.vendedores, required this.nombreVendedor});
+  const _CarteraClientesTab({
+    super.key,
+    required this.vendedores,
+    required this.nombreVendedor,
+    required this.soloMios,
+    required this.esAdministrador,
+  });
 
   final List<UsuarioDto> vendedores;
   final String Function(String id) nombreVendedor;
+  final bool soloMios;
+  final bool esAdministrador;
 
   @override
   ConsumerState<_CarteraClientesTab> createState() => _CarteraClientesTabState();
@@ -603,7 +675,10 @@ class _CarteraClientesTabState extends ConsumerState<_CarteraClientesTab> {
       _mensajeError = null;
     });
     try {
-      final clientes = await ref.read(clientesServiceProvider).cartera(vendedorId: _vendedorId);
+      final clientes = await ref.read(clientesServiceProvider).cartera(
+            vendedorId: _vendedorId,
+            soloMios: widget.soloMios,
+          );
       if (mounted) setState(() => _clientes = clientes);
     } on ApiException catch (e) {
       if (mounted) setState(() => _mensajeError = e.mensaje);
@@ -620,19 +695,23 @@ class _CarteraClientesTabState extends ConsumerState<_CarteraClientesTab> {
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
         children: [
           if (_mensajeError != null) ...[ErrorBanner(mensaje: _mensajeError!), const SizedBox(height: 12)],
-          DropdownButtonFormField<String?>(
-            initialValue: _vendedorId,
-            decoration: const InputDecoration(labelText: 'Vendedor'),
-            items: [
-              const DropdownMenuItem<String?>(value: null, child: Text('Todos los vendedores')),
-              for (final v in widget.vendedores) DropdownMenuItem<String?>(value: v.id, child: Text(v.nombre)),
-            ],
-            onChanged: (valor) {
-              setState(() => _vendedorId = valor);
-              _cargar();
-            },
-          ),
-          const SizedBox(height: 12),
+          // El dropdown de "Vendedor" solo aplica a Admin (ve todos y puede
+          // filtrar); para Vendedor/Agente/Mostrador se oculta (su scope ya
+          // lo resuelve el toggle).
+          if (widget.esAdministrador)
+            DropdownButtonFormField<String?>(
+              initialValue: _vendedorId,
+              decoration: const InputDecoration(labelText: 'Vendedor'),
+              items: [
+                const DropdownMenuItem<String?>(value: null, child: Text('Todos los vendedores')),
+                for (final v in widget.vendedores) DropdownMenuItem<String?>(value: v.id, child: Text(v.nombre)),
+              ],
+              onChanged: (valor) {
+                setState(() => _vendedorId = valor);
+                _cargar();
+              },
+            ),
+          if (widget.esAdministrador) const SizedBox(height: 12),
           if (_cargando)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 24),
@@ -711,10 +790,10 @@ class _CarteraClientesTabState extends ConsumerState<_CarteraClientesTab> {
   }
 }
 
-/// Detalle/rentabilidad de guías con filtros amplios (periodo, cliente,
-/// paquetería, vendedor, folio/ruta, estado) y totales de costo/venta/margen
-/// — reutiliza el mismo endpoint de búsqueda cross-vendedor del panel de
-/// Soporte (ver GuiasController.Buscar).
+// ═══════════════════════════════════════════════════════════════════════
+//  TAB 4 — Guías (ya es piramidal en backend, sin toggle propio)
+// ═══════════════════════════════════════════════════════════════════════
+
 class _GuiasReporteTab extends ConsumerStatefulWidget {
   const _GuiasReporteTab({
     required this.vendedores,
@@ -1000,7 +1079,6 @@ class _GuiasReporteTabState extends ConsumerState<_GuiasReporteTab> {
                 Chip(label: Text(g.estado.etiqueta), visualDensity: VisualDensity.compact),
               ],
             ),
-            // Cliente — lo primero que se busca al revisar una guía.
             Row(
               children: [
                 const Icon(Icons.business_outlined, size: 16),
@@ -1044,109 +1122,6 @@ class _GuiasReporteTabState extends ConsumerState<_GuiasReporteTab> {
               '${g.fechaEntregaReal != null ? ' · Entregada ${_formatoFecha.format(g.fechaEntregaReal!.toLocal())}' : ''}',
               style: estiloChico,
             ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Alerta: tarifarios activos sin rangos ni porcentaje de margen — el hueco
-/// exacto que causaba el bug de "precio proveedor en vez de precio cliente"
-/// (ver TarifariosController.SinPrecioConfigurado y el README).
-class _TarifariosRiesgoTab extends ConsumerStatefulWidget {
-  const _TarifariosRiesgoTab({required this.nombreProveedor});
-
-  final String Function(String id) nombreProveedor;
-
-  @override
-  ConsumerState<_TarifariosRiesgoTab> createState() => _TarifariosRiesgoTabState();
-}
-
-class _TarifariosRiesgoTabState extends ConsumerState<_TarifariosRiesgoTab> {
-  bool _cargando = true;
-  String? _mensajeError;
-  List<TarifarioDto> _tarifarios = [];
-
-  @override
-  void initState() {
-    super.initState();
-    _cargar();
-  }
-
-  Future<void> _cargar() async {
-    setState(() {
-      _cargando = true;
-      _mensajeError = null;
-    });
-    try {
-      final tarifarios = await ref.read(tarifariosServiceProvider).sinPrecioConfigurado();
-      if (mounted) setState(() => _tarifarios = tarifarios);
-    } on ApiException catch (e) {
-      if (mounted) setState(() => _mensajeError = e.mensaje);
-    } finally {
-      if (mounted) setState(() => _cargando = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final segmentosComerciales = ref.watch(segmentosComercialesProvider).valueOrNull ?? const <SegmentoComercialDto>[];
-    return RefreshIndicator(
-      onRefresh: _cargar,
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
-        children: [
-          if (_mensajeError != null) ...[ErrorBanner(mensaje: _mensajeError!), const SizedBox(height: 12)],
-          if (_cargando)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 24),
-              child: Center(child: CircularProgressIndicator()),
-            )
-          else if (_tarifarios.isEmpty)
-            const Card(
-              child: Padding(
-                padding: EdgeInsets.all(16),
-                child: Text('Ningún tarifario activo está sin margen ni rangos configurados.'),
-              ),
-            )
-          else ...[
-            const Padding(
-              padding: EdgeInsets.only(bottom: 12),
-              child: Text(
-                'Estos tarifarios están activos pero no tienen ni rangos de peso capturados ni un '
-                'porcentaje de margen: en cuanto alguien cotice con ellos, el precio al cliente cae '
-                'directo al costo del proveedor. Entra a "Tarifarios" y asígnales una lista de precios '
-                'o un porcentaje de margen.',
-              ),
-            ),
-            for (final t in _tarifarios) _tarjetaTarifario(context, t, segmentosComerciales),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _tarjetaTarifario(BuildContext context, TarifarioDto t, List<SegmentoComercialDto> segmentosComerciales) {
-    return Card(
-      margin: const EdgeInsets.only(bottom: 12),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(t.nombre, style: Theme.of(context).textTheme.titleMedium),
-                  Text(
-                    '${widget.nombreProveedor(t.proveedorId)} · ${t.etiquetaTipo(segmentosComerciales)}',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ],
-              ),
-            ),
-            const Icon(Icons.warning_amber_outlined, color: Colors.orange),
           ],
         ),
       ),

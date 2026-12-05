@@ -48,10 +48,12 @@ class AuthController extends AsyncNotifier<SesionUsuario?> {
       return SesionUsuario(
         usuarioId: datos['usuarioId']!,
         nombre: datos['nombre']!,
+        email: datos['email']!,
         rol: rolUsuarioFromJson(datos['rol']!),
         usuarioAgrupadorId: datos['usuarioAgrupadorId'],
         permisosAdministrativos: _decodificarPermisos(datos['permisosAdministrativos']),
         puedeRegistrarUsuarios: datos['puedeRegistrarUsuarios'] != null,
+        puedeGuiasMasivas: datos['puedeGuiasMasivas'] != null,
       );
     } catch (e, st) {
       // ignore: avoid_print
@@ -81,18 +83,22 @@ class AuthController extends AsyncNotifier<SesionUsuario?> {
             token: respuesta.token,
             usuarioId: respuesta.usuarioId,
             nombre: respuesta.nombre,
+            email: respuesta.email,
             rol: respuesta.rol,
             usuarioAgrupadorId: respuesta.usuarioAgrupadorId,
             permisosAdministrativos: respuesta.permisosAdministrativos.map((p) => p.toJson()).toList(),
             puedeRegistrarUsuarios: respuesta.puedeRegistrarUsuarios,
+            puedeGuiasMasivas: respuesta.puedeGuiasMasivas,
           );
-      return SesionUsuario(
+        return SesionUsuario(
         usuarioId: respuesta.usuarioId,
         nombre: respuesta.nombre,
+        email: respuesta.email,
         rol: rolUsuarioFromJson(respuesta.rol),
         usuarioAgrupadorId: respuesta.usuarioAgrupadorId,
         permisosAdministrativos: respuesta.permisosAdministrativos,
         puedeRegistrarUsuarios: respuesta.puedeRegistrarUsuarios,
+        puedeGuiasMasivas: respuesta.puedeGuiasMasivas,
       );
     });
   }
@@ -116,13 +122,15 @@ class AuthController extends AsyncNotifier<SesionUsuario?> {
     state = AsyncData(SesionUsuario(
       usuarioId: actual.usuarioId,
       nombre: nombreNuevo,
+      email: actual.email,
       rol: actual.rol,
       usuarioAgrupadorId: actual.usuarioAgrupadorId,
       permisosAdministrativos: actual.permisosAdministrativos,
       puedeRegistrarUsuarios: actual.puedeRegistrarUsuarios,
+      puedeGuiasMasivas: actual.puedeGuiasMasivas,
     ));
   }
-
+  
   static List<PermisoAdministrativo> _decodificarPermisos(String? crudo) {
     if (crudo == null || crudo.isEmpty) return const [];
     return crudo.split(',').map(permisoAdministrativoFromJson).toList();
@@ -130,3 +138,5 @@ class AuthController extends AsyncNotifier<SesionUsuario?> {
 }
 
 final authControllerProvider = AsyncNotifierProvider<AuthController, SesionUsuario?>(AuthController.new);
+
+// ─── FIN DEL ARCHIVO ───

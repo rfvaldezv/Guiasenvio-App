@@ -13,6 +13,11 @@ class ApiException implements Exception {
     this.requiere3ds = false,
     this.challengeUrl,
     this.cargoId,
+    this.requiereConfirmacionExtendida = false,
+    this.precioAnterior,
+    this.precioNuevo,
+    this.sobreprecio,
+    this.detalleExtendida,
   });
 
   final String mensaje;
@@ -29,6 +34,16 @@ class ApiException implements Exception {
   final bool requiere3ds;
   final String? challengeUrl;
   final String? cargoId;
+
+  /// NUEVO 2026-10-06: true cuando el backend respondió 409 porque el CP de
+  /// destino es zona extendida y hay sobreprecio configurado. Quien capture
+  /// este ApiException debe mostrar un diálogo con los precios y, si el
+  /// usuario acepta, reintentar con `confirmadoSobreprecioExtendida: true`.
+  final bool requiereConfirmacionExtendida;
+  final double? precioAnterior;
+  final double? precioNuevo;
+  final double? sobreprecio;
+  final String? detalleExtendida;
 
   @override
   String toString() => mensaje;
@@ -80,6 +95,22 @@ ApiException mapearErrorDio(DioException error) {
         return ApiException(mensaje, statusCode: statusCode, erroresPorCampo: erroresPorCampo);
       }
     }
+
+    // ═══════════════════════════════════════════════════════════════
+    // NUEVO 2026-10-06: 409 con requiereConfirmacionExtendida = true.
+    // ═══════════════════════════════════════════════════════════════
+    if (data['requiereConfirmacionExtendida'] == true) {
+      return ApiException(
+        (data['title'] as String?) ?? 'Esta ruta requiere un sobreprecio.',
+        statusCode: statusCode,
+        requiereConfirmacionExtendida: true,
+        precioAnterior: _toDouble(data['precioAnterior']),
+        precioNuevo: _toDouble(data['precioNuevo']),
+        sobreprecio: _toDouble(data['sobreprecio']),
+        detalleExtendida: data['detalle'] as String?,
+      );
+    }
+
     final titulo = data['title'];
     if (titulo is String && titulo.isNotEmpty) {
       if (statusCode == 402 && data['requiere3ds'] == true) {
@@ -102,4 +133,11 @@ ApiException mapearErrorDio(DioException error) {
   }
 
   return ApiException(error.message ?? 'Ocurrió un error inesperado. Intenta de nuevo.', statusCode: statusCode);
+}
+
+/// Convierte un valor JSON (num, string numérico o null) a double?.
+double? _toDouble(Object? value) {
+  if (value == null) return null;
+  if (value is num) return value.toDouble();
+  return double.tryParse(value.toString());
 }

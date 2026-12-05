@@ -34,6 +34,7 @@ class SecureStorage {
   static const String _claveToken = 'guiasEnvio.token';
   static const String _claveUsuarioId = 'guiasEnvio.usuarioId';
   static const String _claveNombre = 'guiasEnvio.nombre';
+  static const String _claveEmail = 'guiasEnvio.email';
   static const String _claveRol = 'guiasEnvio.rol';
 
   /// Vendedor al que este usuario está ligado — null si no aplica (Vendedor
@@ -55,6 +56,11 @@ class SecureStorage {
   /// [_clavePermisosAdministrativos], solo se escribe cuando es true; su
   /// ausencia se lee como false.
   static const String _clavePuedeRegistrarUsuarios = 'guiasEnvio.puedeRegistrarUsuarios';
+
+  /// Si el usuario (Vendedor o Agente) puede usar "Guías masivas" — ver
+  /// SesionUsuario.puedeGuiasMasivas. Igual que [_clavePuedeRegistrarUsuarios],
+  /// solo se escribe cuando es true; su ausencia se lee como false.
+  static const String _clavePuedeGuiasMasivas = 'guiasEnvio.puedeGuiasMasivas';
 
   /// Punto único donde se decide el backend según la plataforma — todo lo
   /// demás en esta clase pasa por [_escribir]/[_leer]/[_borrar] en vez de
@@ -90,11 +96,13 @@ class SecureStorage {
     required String token,
     required String usuarioId,
     required String nombre,
+    required String email,
     required String rol,
     String? usuarioAgrupadorId,
     List<String> permisosAdministrativos = const [],
     bool puedeRegistrarUsuarios = false,
-  }) async {
+    bool puedeGuiasMasivas = false,
+    }) async {
     // IMPORTANTE: se escriben una por una (no con Future.wait) porque en
     // desktop (Windows/Linux) flutter_secure_storage no tiene una ranura
     // verdaderamente independiente por clave — el backend hace, por cada
@@ -111,6 +119,7 @@ class SecureStorage {
     await _escribir(_claveToken, token);
     await _escribir(_claveUsuarioId, usuarioId);
     await _escribir(_claveNombre, nombre);
+    await _escribir(_claveEmail, email);
     await _escribir(_claveRol, rol);
     // null borra la clave en vez de escribir un string vacío/"null" — para
     // que leerSesion() lo distinga limpio de "no tiene agrupador".
@@ -128,6 +137,11 @@ class SecureStorage {
       await _escribir(_clavePuedeRegistrarUsuarios, '1');
     } else {
       await _borrar(_clavePuedeRegistrarUsuarios);
+    }
+    if (puedeGuiasMasivas) {
+      await _escribir(_clavePuedeGuiasMasivas, '1');
+    } else {
+      await _borrar(_clavePuedeGuiasMasivas);
     }
   }
 
@@ -149,21 +163,25 @@ class SecureStorage {
       _leer(_claveToken),
       _leer(_claveUsuarioId),
       _leer(_claveNombre),
+      _leer(_claveEmail),
       _leer(_claveRol),
       _leer(_claveUsuarioAgrupadorId),
       _leer(_clavePermisosAdministrativos),
       _leer(_clavePuedeRegistrarUsuarios),
+      _leer(_clavePuedeGuiasMasivas),
     ]);
 
     final token = valores[0];
     final usuarioId = valores[1];
     final nombre = valores[2];
-    final rol = valores[3];
-    final usuarioAgrupadorId = valores[4];
-    final permisosAdministrativos = valores[5];
-    final puedeRegistrarUsuarios = valores[6];
+    final email = valores[3];
+    final rol = valores[4];
+    final usuarioAgrupadorId = valores[5];
+    final permisosAdministrativos = valores[6];
+    final puedeRegistrarUsuarios = valores[7];
+    final puedeGuiasMasivas = valores[8];
 
-    if (token == null || usuarioId == null || nombre == null || rol == null) {
+    if (token == null || usuarioId == null || nombre == null || email == null || rol == null) {
       return null;
     }
 
@@ -171,10 +189,12 @@ class SecureStorage {
       'token': token,
       'usuarioId': usuarioId,
       'nombre': nombre,
+      'email': email,
       'rol': rol,
       if (usuarioAgrupadorId != null) 'usuarioAgrupadorId': usuarioAgrupadorId,
       if (permisosAdministrativos != null) 'permisosAdministrativos': permisosAdministrativos,
       if (puedeRegistrarUsuarios != null) 'puedeRegistrarUsuarios': puedeRegistrarUsuarios,
+      if (puedeGuiasMasivas != null) 'puedeGuiasMasivas': puedeGuiasMasivas,
     };
   }
 
@@ -185,9 +205,13 @@ class SecureStorage {
     await _borrar(_claveToken);
     await _borrar(_claveUsuarioId);
     await _borrar(_claveNombre);
+    await _borrar(_claveEmail);
     await _borrar(_claveRol);
     await _borrar(_claveUsuarioAgrupadorId);
     await _borrar(_clavePermisosAdministrativos);
     await _borrar(_clavePuedeRegistrarUsuarios);
+    await _borrar(_clavePuedeGuiasMasivas);
   }
 }
+
+// ─── FIN DEL ARCHIVO ───

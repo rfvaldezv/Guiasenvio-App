@@ -1,0 +1,47 @@
+$correo = @'
+<!DOCTYPE html>
+<html lang="es">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>GuíasEnvío.com</title></head>
+<body style="margin:0;padding:0;background-color:#0E1015;font-family:Arial,Helvetica,sans-serif;">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;">Precios competitivos, práctico y amigable. Su primera guía en unos cuantos minutos.</div>
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#0E1015;padding:24px 12px;">
+<tr><td align="center">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:600px;background-color:#161920;border-radius:16px;overflow:hidden;border:1px solid #262A35;">
+<tr><td align="center" style="padding:28px 24px 12px 24px;">
+<span style="font-size:26px;font-weight:bold;color:#C5C6FF;letter-spacing:0.5px;">GuíasEnvío<span style="color:#F59E2D;">.com</span></span>
+<div style="color:#9AA0AE;font-size:13px;margin-top:4px;">Simplifica tus envíos en un clic</div>
+</td></tr>
+<tr><td style="padding:16px 28px 8px 28px;">
+<h1 style="margin:0;font-size:22px;line-height:1.3;color:#FFFFFF;font-weight:bold;">Envíe paquetes a todo México:<br><span style="color:#C5C6FF;">precios competitivos, plataforma práctica y amigable.</span></h1>
+<p style="margin:10px 0 0 0;color:#D6D9E0;font-size:15px;line-height:1.5;">Su primera guía en unos cuantos minutos. Sin permanencia ni condiciones ocultas.</p>
+</td></tr>
+<tr><td style="padding:16px 28px 8px 28px;color:#D6D9E0;font-size:15px;line-height:1.6;">
+<p style="margin:0 0 10px 0;">✔ <strong style="color:#FFFFFF;">Precio competitivo</strong>, sin mínimo mensual ni permanencia.</p>
+<p style="margin:0 0 10px 0;">✔ <strong style="color:#FFFFFF;">Fácil de usar:</strong> su primera guía en unos cuantos minutos, sin manual.</p>
+<p style="margin:0;">✔ <strong style="color:#FFFFFF;">Servicio que sí responde:</strong> ticket en su cuenta con seguimiento de principio a fin.</p>
+</td></tr>
+<tr><td align="center" style="padding:24px 28px 8px 28px;">
+<a href="https://wa.me/523343285357?text=Hola%2C%20quiero%20informaci%C3%B3n%20sobre%20Gu%C3%ADasEnv%C3%ADo.com" style="display:inline-block;background-color:#C5C6FF;color:#111318;font-size:16px;font-weight:bold;text-decoration:none;padding:14px 28px;border-radius:10px;">Cotizar por WhatsApp</a>
+</td></tr>
+<tr><td align="center" style="padding:8px 28px 20px 28px;">
+<a href="https://guiasenvio.com" style="color:#9AA0AE;font-size:13px;text-decoration:underline;">Ver plataforma en guiasenvio.com</a>
+</td></tr>
+<tr><td style="padding:0 28px;"><hr style="border:none;border-top:1px solid #262A35;margin:0;"></td></tr>
+<tr><td align="center" style="padding:20px 28px 28px 28px;color:#9AA0AE;font-size:13px;line-height:1.6;">
+<strong style="color:#FFFFFF;">WhatsApp / Teléfono:</strong> 33 4328 5357<br>
+<strong style="color:#FFFFFF;">Correo:</strong> admin@guiasenvio.com<br>
+<strong style="color:#FFFFFF;">Web:</strong> guiasenvio.com
+</td></tr>
+</table>
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:600px;margin-top:16px;">
+<tr><td align="center" style="color:#5C6270;font-size:11px;line-height:1.5;padding:0 20px;">
+Recibió este correo porque su empresa realiza envíos de paquetería.<br>Si no desea recibir más información, responda este correo con la palabra "BAJA".
+</td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>
+'@
+Set-Content -Path "$dir\email_guiasenvio.html" -Value $correo -Encoding UTF8
+Write-Host "Correo HTML creado." -ForegroundColor Green
